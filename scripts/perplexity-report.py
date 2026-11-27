@@ -31,6 +31,7 @@ import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import NamedTuple
@@ -179,12 +180,16 @@ def _failure_reason(lines: list[str], cmd: str) -> str:
     reliably the last one (a `error: --model is required` can land in the middle
     of the "Available GGUF files" listing it aborted on) -- hence the search for
     an error-shaped line, with the last line of output as the fallback.
+
+    Returns "" when the block has no output at all: a sweep killed between the
+    provenance comment and the child's first write leaves exactly that, and it
+    is an unfinished log entry rather than a failed measurement.
     """
     body = [
         s for ln in lines if (s := ln.strip()) and s != cmd and not s.startswith("#")
     ]
     if not body:
-        return "no output"
+        return ""
     errs = [ln for ln in body if ERROR_LINE_RE.search(ln)]
     return LOG_PREFIX_RE.sub("", (errs or body)[-1])
 
@@ -814,12 +819,15 @@ def parse_log(
             # does not exist, an unsupported cache type). The cache types alone
             # cannot identify which run that was, let alone why it failed, so
             # quote the whole command line and llama-perplexity's own last word.
-            print(
-                f"WARNING: no KL divergence summary; dropping run\n"
-                f"  {lr.cmd}\n"
-                f"  llama-perplexity: {_failure_reason(lines, lr.cmd)}",
-                file=sys.stderr,
-            )
+            # A block with no output is a sweep killed before the child wrote
+            # anything; there is nothing to diagnose, so drop it silently.
+            if reason := _failure_reason(lines, lr.cmd):
+                print(
+                    f"WARNING: no KL divergence summary; dropping run\n"
+                    f"  {lr.cmd}\n"
+                    f"  llama-perplexity: {reason}",
+                    file=sys.stderr,
+                )
             continue
 
         runs.append(
@@ -858,6 +866,11 @@ def parse_log(
             rerun["baseline"] = True
         else:
             logits_run["baseline"] = True
+
+    # Resolve missing weights first: labels name a model by the file it loaded,
+    # so a run whose provenance never resolved would otherwise fall back to its
+    # raw `-hf` tag while its siblings get the stripped file name.
+    _resolve_missing_weights(runs)
 
     # Labels depend on the whole log: only what varies across it is shown, and
     # the `` tN`` suffix appears on every run iff --kv-tail-tokens is passed
@@ -959,15 +972,91 @@ def _model_ref(args: dict[str, str | bool]) -> str:
     return ""
 
 
+HF_MODEL_API = "https://huggingface.co/api/models/{repo}?blobs=true"
+
+
+def _hub_gguf_sizes(repo: str, cache: dict[str, dict[str, int]]) -> dict[str, int]:
+    """GGUF file sizes published by *repo*, fetched once per report.
+
+    `?blobs=true` makes the Hub API include each sibling's byte size, so no
+    weights need downloading. Failures are non-fatal: the caller leaves the run
+    unresolved and ``_assign_vram`` falls back to the coarser cost axis.
+    """
+    if repo not in cache:
+        url = HF_MODEL_API.format(repo=urllib.parse.quote(repo, safe="/"))
+        try:
+            with urllib.request.urlopen(url, timeout=10) as resp:
+                data = json.load(resp)
+            cache[repo] = {
+                s["rfilename"]: int(s["size"])
+                for s in data.get("siblings", [])
+                if s.get("rfilename", "").endswith(".gguf")
+                and s.get("size") is not None
+            }
+        except (urllib.error.URLError, OSError, ValueError, TypeError, KeyError) as e:
+            print(
+                f"WARNING: could not resolve model sizes for {repo} from Hugging "
+                f"Face ({e})",
+                file=sys.stderr,
+            )
+            cache[repo] = {}
+    return cache[repo]
+
+
+def _resolve_missing_weights(runs: list[dict]) -> None:
+    """Fill in model sizes the log's provenance never resolved.
+
+    A run whose `# model:` line is `<unresolved>` still loaded a model -- the
+    sweeper writes provenance before the child starts, and only re-logs it if
+    the file appeared in the cache by the time the child exited. A killed or
+    interrupted sweep can leave that post-run line missing even though the run
+    completed. Without a size, ``_assign_vram`` used to drop the weights of
+    *every* run and collapse the cost axis onto cache bpw, putting all points
+    on one vertical line.
+
+    For ``-hf`` runs, ask the Hub for the repo's GGUF sizes and apply the very
+    same tag/file selection llama.cpp applies (:func:`select_model_files`), so
+    the bytes charged are those of the file the command actually loaded. The
+    Hub knows the file size, not a `lazy=` split, so this is only used where the
+    log has no provenance at all. ``--model`` paths fall back to ``stat()``.
+    """
+    cache: dict[str, dict[str, int]] = {}
+    for r in runs:
+        if r["weight_bytes"]:
+            continue
+        args = r["args"]
+        repo_spec = args.get("hf-repo")
+        selected: list[str] = []
+        sizes: dict[str, int] = {}
+        prefix = ""
+        if isinstance(repo_spec, str) and repo_spec.strip():
+            repo, _, tag = repo_spec.partition(":")
+            sizes = _hub_gguf_sizes(repo, cache)
+            hf_file = args.get("hf-file")
+            if isinstance(hf_file, str) and hf_file:
+                name = hf_file.rsplit("/", 1)[-1]
+                selected = [p for p in sizes if p.rsplit("/", 1)[-1] == name]
+            else:
+                selected = select_model_files(sorted(sizes), tag)
+            prefix = f"hf://{repo}/"
+        elif isinstance(model := args.get("model"), str) and Path(model).is_file():
+            sizes = {model: Path(model).stat().st_size}
+            selected = [model]
+        if not selected:
+            continue
+        r["weight_files"] = {p: ModelFile(f"{prefix}{p}", sizes[p]) for p in selected}
+        r["weight_bytes"] = sum(sizes[p] for p in selected)
+
+
 def _assign_vram(runs: list[dict]) -> None:
     """Set ``weights_mib`` and ``vram_mib`` (weights + KV cache) on every run.
 
     Both are all-or-nothing across the log, because they feed the cost axis: a
     row silently missing its weights would sit at the wrong x and could displace
     a real point from the Pareto frontier.  Weights come from the ``# model:``
-    provenance, so a log written before the sweeper recorded it -- or one whose
-    model never resolved to a known geometry -- simply falls back to the coarser
-    cost metric (see ``_cost_axis``).
+    provenance, with a Hub file-size lookup for runs whose provenance never
+    resolved (see :func:`_resolve_missing_weights`). A size that still cannot be
+    found falls back to the coarser cost metric (see ``_cost_axis``).
 
     ``weights_mib`` is the **resident** half: ``ModelFile.resident`` drops the
     ``lazy=`` bytes of a tensor llama.cpp reads from the mmap on demand, which are

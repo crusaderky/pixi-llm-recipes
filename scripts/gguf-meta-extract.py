@@ -331,7 +331,7 @@ def _norm_per_layer(val, n_layer):
 
 
 def _n_loops(md):
-    """Loop count of a looped / recursive transformer, >= 1.
+    """Effective cache-layer expansion factor of a looped model, >= 1.
 
     An arch that carries `{arch}.num_loops` (nanbeige) runs its `block_count`
     physical blocks that many times and gives **every pass its own KV-cache
@@ -340,7 +340,14 @@ def _n_loops(md):
     the cache is allocated over `n_layer()` == `n_layer_all`. Sizing on
     `block_count` alone understates the cache by exactly this factor.
 
-    This function only *reads* the key: the expansion itself is `ModelKV`'s
+    `inkling2_loop` instead repeats only its `[loop.start, loop.end)` core, but
+    allocates a cache slot for each extra visit: `n_slot = n_layer +
+    (count - 1) * (end - start)` (`src/models/inkling2-loop.cpp`). When that is
+    an integer multiple of `n_layer`, `ModelKV`'s uniform `n_loops` factor
+    reproduces the slot count exactly -- on Inkling-2-Mini the core is half the
+    stack, so 24 physical slots become 48.
+
+    This function only *reads* the keys: the expansion itself is `ModelKV`'s
     `n_loops` field, so it applies to the hand-curated `MODEL_KV` table and the
     KLD report too.
 
@@ -351,6 +358,23 @@ def _n_loops(md):
     is what knows about that one.
     """
     arch = md.get("general.architecture")
+    if arch == "inkling2_loop":
+        start = md.get(f"{arch}.loop.start")
+        end = md.get(f"{arch}.loop.end")
+        count = md.get(f"{arch}.loop.count")
+        n_blocks = md.get(f"{arch}.block_count") or 0
+        n_nextn = int(md.get(f"{arch}.nextn_predict_layers") or 0)
+        n_main = n_blocks - n_nextn if 0 < n_nextn < n_blocks else n_blocks
+        if (
+            n_main
+            and all(isinstance(v, (int, float)) for v in (start, end, count))
+            and 0 <= start < end <= n_main
+            and count >= 2
+        ):
+            n_slot = n_main + int(count - 1) * int(end - start)
+            if n_slot % n_main == 0:
+                return n_slot // n_main
+        return 1
     n = md.get(f"{arch}.num_loops") if arch else None
     return int(n) if isinstance(n, (int, float)) and int(n) > 1 else 1
 
@@ -395,10 +419,15 @@ def _loop_schedule(md):
     count = md.get(f"{arch}.loop.count")
     if start is not None and end is not None and count is not None:
         start, end, count = int(start), int(end), int(count)
-        # `llama_model_sensenova_loop::load_arch_hparams` refuses all of these; no
-        # plan is better than a wrong one, and `block_count` still sizes the cache.
         if not 0 <= start < end <= n_layer or count < 2:
             return None
+        if arch == "inkling2_loop":
+            # The extra slots alias the core's weights; unlike sensenova_loop they
+            # need no room of their own in the file, so the aliased-visit bound
+            # below does not apply (src/models/inkling2-loop.cpp).
+            return start, end, count, n_layer
+        # `llama_model_sensenova_loop::load_arch_hparams` refuses all of these; no
+        # plan is better than a wrong one, and `block_count` still sizes the cache.
         extra = (count - 1) * (end - start)
         if extra > n_layer - end:
             return None
@@ -563,6 +592,38 @@ def _recurrent_flags(md, arch, n_layer):
     if interval <= 0:
         return None
     return [((il + 1) % interval) != 0 for il in range(n_layer)]
+
+
+def _shortconv_state_group(md, arch, head_kv, n_embd, key_length, layers):
+    """Inkling2's per-layer shortconv history, as a `CompressedKV`.
+
+    Unlike LFM2's shortconv, Inkling2 keeps this state *alongside* the attention
+    KV cache: every layer convolves K and V plus the attention output and FFN
+    output, so the state is `n_sconv_channels * (l_cache - 1)` f32 elements
+    (llama-hparams.cpp). `n_sconv_channels` is the widest layer's
+    `2*n_embd_k_gqa + 2*n_embd` (src/models/inkling2.cpp). It does not scale with
+    the context, and `ModelKV.n_loops` expands the layer count for the looped
+    variant just as it does the KV slots.
+    """
+    if arch not in ("inkling2", "inkling2_loop") or not layers:
+        return None
+    l_cache = int(md.get(f"{arch}.shortconv.l_cache") or 0)
+    if l_cache < 2 or not key_length or not n_embd:
+        return None
+    widths = [
+        2 * int(kv) * int(key_length) + 2 * int(n_embd) for kv in head_kv[:layers] if kv
+    ]
+    if not widths:
+        return None
+    return CompressedKV(
+        "shortconv state",
+        layers,
+        1,
+        max(widths) * (l_cache - 1),
+        0,
+        fixed_rows=1,
+        elem_bpw=32.0,
+    )
 
 
 def _recurrent_state_group(md, arch, n_head, n_embd, layers):
@@ -1442,6 +1503,11 @@ def _model_kv_from_metadata(md, tensors=None):
     recr_state = _recurrent_state_group(md, arch, n_head, n_embd, n_recr)
     if recr_state is not None:
         compressed = (*compressed, recr_state)
+    shortconv_state = _shortconv_state_group(
+        md, arch, head_kv, n_embd, key_length, n_main
+    )
+    if shortconv_state is not None:
+        compressed = (*compressed, shortconv_state)
     ple_state = _ple_conv_state_group(md, arch, n_embd, recr_layers)
     if ple_state is not None:
         compressed = (*compressed, ple_state)

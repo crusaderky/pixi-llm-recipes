@@ -1099,6 +1099,35 @@ MODEL_KV: dict[str, ModelKV] = {
             CompressedKV("idx (k-pool)", 12, 1, 384, 0, ratio=1, per_seq=False),
         ),
     ),
+    # `inkling2_loop` (ggml-org/Inkling-2-Mini-GGUF). The GGUF has 24 physical
+    # blocks, with four full-attention layers (5, 11, 17, 23) and 20 SWA layers
+    # at 1024 tokens. `loop.start/end/count` 6/18/3 make the loader allocate
+    # `24 + 2*(18-6) = 48` cache slots; the loop core has the same 1:5 full:SWA
+    # mix as the whole stack, so the effective expansion factor is exactly 2.
+    # `n_loops` is that factor, not the model's three execution passes -- the
+    # slots alias the core's weights but each keeps its own KV and shortconv
+    # state (src/models/inkling2-loop.cpp).
+    #
+    # Every layer also keeps a shortconv history on top of its KV cache:
+    # `n_sconv_channels = 2*n_embd_k_gqa + 2*n_embd = 2*(8*128) + 2*2304 =
+    # 6656`, and `shortconv.l_cache = 4` gives 3 rows of f32 per layer per
+    # sequence (llama-hparams.cpp's `n_embd_r()`). 24 physical states x2 gives
+    # the same 48 allocations as the attention slots.
+    "Inkling-2-Mini": ModelKV(
+        full_attn_layers=4,
+        full_attn_kv_heads=8,
+        sliding_window_layers=20,
+        sliding_window_kv_heads=8,
+        sliding_window_size=1024,
+        key_dim=128,
+        value_dim=128,
+        n_loops=2,
+        compressed=(
+            CompressedKV(
+                "shortconv state", 24, 1, 19968, 0, fixed_rows=1, elem_bpw=32.0
+            ),
+        ),
+    ),
     # `k2-horizon`. Three plain GQA stacks -- no SWA, no MLA, no MTP, no
     # recurrent blocks -- so `block_count` really is the cache layer count here
     # and the geometry is as boring as it looks. What is novel is MoVA
