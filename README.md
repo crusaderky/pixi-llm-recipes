@@ -138,7 +138,7 @@ They are served on demand after starting the router `pixi r start-llamacpp`.
 | Engine    | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
 | Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,696 tok/s         | 59 tok/s           | ✅     |
-| Strata    | Inkling-2-Mini     | —    | 14 GiB    | 192k int8/int4 | 20.2 GiB             | 2,640 tok/s         | 78 tok/s           | ✅     |
+| Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,054 tok/s         | 95 tok/s           | ✅     |
 | Strata    | Hy4-Flash          | —    | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
 | llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 185 tok/s           | 32 tok/s           | ✅     |
 | llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,654 tok/s         | 80 tok/s           | ✅     |
