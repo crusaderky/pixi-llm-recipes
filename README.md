@@ -137,11 +137,11 @@ They are served on demand after starting the router `pixi r start-llamacpp`.
 
 | Engine    | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,696 tok/s         | 59 tok/s           | ✅     |
-| Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,054 tok/s         | 95 tok/s           | ✅     |
-| Strata    | Hy4-Flash          | —    | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
-| llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 185 tok/s           | 32 tok/s           | ✅     |
-| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,654 tok/s         | 80 tok/s           | ✅     |
+| Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,659 tok/s         | 52 tok/s           | ✅     |
+| Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
+| Strata    | Hy4-Flash          | ~3.2 | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
+| llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
+| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
 | llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
 | llama.cpp | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
 | llama.cpp | K2-Horizon-7B      | 5.74 | 6.1 GiB   | 128k q5/q4     | 12.2 GiB             | 3,750 tok/s         | 76 tok/s           | 🔴     |

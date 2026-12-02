@@ -1,12 +1,12 @@
 context:
   # OpenDesign stable release to package. The git tag is
   # `open-design-v${version}`; the repo's own package.json carries a lower
-  # marketing version (0.25.1 at this tag), so the tag is the source of truth.
+  # marketing version (0.27.2 at this tag), so the tag is the source of truth.
   # Bump through the update-opendesign skill, which also refreshes the source
   # archive sha256 and revalidates the pnpm/Node constraints.
-  version: "0.27.2"
+  version: "0.27.3"
 
-  # upstream_reported_version: "0.25.1"  # root package.json / /api/health at this tag.
+  # upstream_reported_version: "0.27.2"  # root package.json / /api/health at this tag.
   # Recorded so the tag->version mapping is not re-derived on every bump: the conda
   # `version` above is the git tag, this is what the running daemon reports. The
   # update-opendesign skill moves both together.
@@ -24,7 +24,7 @@ source:
   # The tag's source archive, never a floating `main`. SHA-256 is of the
   # GitHub-generated tarball fetched at build time; re-derive on every bump.
   url: https://github.com/nexu-io/open-design/archive/refs/tags/open-design-v${{ version }}.tar.gz
-  sha256: 97aacbcff3925575ab56c738a278dfaa59ac8899256e41b5098cd9dc8ce62140
+  sha256: ecb976ba0c42e1e01c58d93d8844a7ba5ec6f12f6b6aa714c24574f008d295ed
   # Extract into <work>/open-design so build.sh locates the repo root by a fixed
   # name instead of scanning for the workspace manifest (mirrors the strata recipe).
   target_directory: open-design
