@@ -2,8 +2,8 @@
 
 Used by ``strata-run.py`` (which runs Strata's own ``setup.py``), ``strata-help.py`` (which
 prints every flag ``setup.py`` accepts) and ``llama-benchy-strata.py`` (which benchmarks
-whatever the server is serving), and read by ``start-strata.sh`` and
-``inject-strata-model.sh`` through ``strata-run.py --print <key>``.
+whatever the server is serving). ``start-strata.sh`` reads it through ``strata-run.py
+--print <key>``; ``inject-strata-model.sh`` imports it to list every profile at once.
 
 ``strata.ini`` in the project root holds one section per model profile. Every key of the
 active section becomes an argument for ``setup.py``, exactly as
@@ -551,11 +551,34 @@ def resolve_context(pairs: Sequence[Pair]) -> str | None:
 
 
 def resolve_model_name(pairs: Sequence[Pair]) -> str | None:
-    """The model name pi should use for this profile, from its installed run config."""
+    """The id pi should use for this profile's model.
+
+    The installed run config wins. Before the profile has been prepared there is no config,
+    so derive the same ``<family name>-<model>`` id setup.py writes from strata.ini and the
+    family tables. That lets inject-strata-model.sh list every profile, not just the ones
+    that happen to be installed.
+    """
     config = active_config(pairs)
     cfg = read_config(config) if config else None
     name = cfg.get("model_name") if cfg else None
-    return str(name) if name else None
+    if name:
+        return str(name)
+    family = flag_value(pairs, "--family")
+    model = flag_value(pairs, "--model")
+    if not family or not model:
+        return None
+    families = family_table(load_setup(app_dir()))
+    fam = families.get(family) or next(
+        (
+            entry
+            for name, entry in families.items()
+            if name.casefold() == family.casefold()
+        ),
+        None,
+    )
+    if not fam:
+        return None
+    return f"{fam.get('name', family)}-{model.lower()}"
 
 
 def write_config(config: Path, cfg: dict) -> None:

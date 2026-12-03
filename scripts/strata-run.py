@@ -578,8 +578,8 @@ def trim_mtp_inputs(setup: ModuleType, data: Path) -> None:
 def main() -> int:
     cli = [a for a in sys.argv[1:] if a != "--"]
 
-    # start-strata.sh and inject-strata-model.sh ask this instead of carrying settings of
-    # their own, so a health check polls the port strata.ini is about to listen on
+    # start-strata.sh asks this instead of carrying settings of its own, so a health check
+    # polls the port strata.ini is about to listen on
     if "--print" in cli:
         i = cli.index("--print")
         if i + 1 >= len(cli):

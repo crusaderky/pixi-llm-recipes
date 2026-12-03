@@ -419,8 +419,10 @@ plus server-side rulesets; use `pi --no-git` to remove credentials entirely.
 Pi-specific behavior: mounts `$CONDA_PREFIX/home/.pi` as `~/.pi`, binds host
 `~/.pi/agent/{auth,trust,settings,models,caveman}.json` and `sessions/`, and gives
 `~/.pi/agent/intercom` a fresh tmpfs. `inject-pi-extensions.sh` and
-`inject-strata-model.sh` run on the host before bwrap. A git worktree workspace binds
-the main repo's common `.git` read-write. On exit, `skills`, `AGENTS.md` and
+`inject-strata-model.sh` run on the host before bwrap; the latter adds every `strata.ini`
+profile (QFN, Inkling, Hy4) as a model of the `strata` provider and appends missing ones to
+an existing provider. A git worktree workspace binds the main repo's common `.git`
+read-write. On exit, `skills`, `AGENTS.md` and
 `keybindings.json` are rsynced back into `pixi-recipes/pi-home/` (`--no-times` to avoid
 needless recipe rebuilds). All `PIXI_*`/`CONDA_*` and `HERDR_*` control vars are unset.
 `WAYLAND_DISPLAY`/`DISPLAY` are unset too and `PI_CLIPBOARD_OSC52=1` is set: the

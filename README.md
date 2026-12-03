@@ -117,9 +117,10 @@ shared with llama-server; downloaded `.strata` files live in
 `~/.cache/strata-data`. Strata's other user files stay within the Pixi environment.
 The server's log goes to `strata.log` in the project root directory.
 
-Both pi launchers (`pi` and the unsandboxed `pi-unsafe`) add it to
-`~/.pi/agent/models.json` as the **`strata` provider**. An existing `strata` provider is
-never overwritten, so hand edits stick.
+Both pi launchers (`pi` and the unsandboxed `pi-unsafe`) add every profile in
+`strata.ini` to `~/.pi/agent/models.json` as models of the `strata` provider. An
+existing `strata` provider keeps its hand-edited base URL and model entries; only
+missing profile models are appended.
 
 On Ubuntu 24.04, strata has been observed to cause random restarts in the whole X
 server. They are prevented by tweaking `systemd-oomd` through `pixi r install-oomd`
