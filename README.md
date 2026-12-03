@@ -146,7 +146,6 @@ They are served on demand after starting the router `pixi r start-llamacpp`.
 | llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
 | llama.cpp | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
 | llama.cpp | MiniCPM5-15B-A2.5B | 4.86 | 8.5 GiB   | 512k q5/q4     | 18.1 GiB             | 5,631 tok/s         | 170 tok/s          | 🔴     |
-| llama.cpp | K2-Horizon-7B      | 5.74 | 6.1 GiB   | 128k q5/q4     | 12.2 GiB             | 3,750 tok/s         | 76 tok/s           | 🔴     |
 | llama.cpp | LFM3-1.7B          | 6.56 | 1.5 GiB   | 256k q8/q5     | 3.8 GiB              | 16,048 tok/s        | 239 tok/s          | 🔴     |
 | llama.cpp | LFM3-VL-2B         | 6.57 | 1.6 GiB   | 128k q8/q5     | 3.3 GiB              | 15,800 tok/s        | 238 tok/s          | ✅     |
 | llama.cpp | LFM2.5-230M        | 5.26 | 147 MiB   | 32k q8/q5      | 724 MiB              | 59,000 tok/s        | 600 tok/s          | 🔴     |
