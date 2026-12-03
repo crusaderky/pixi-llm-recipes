@@ -15,7 +15,11 @@ everything, unauthenticated, keyed by endpoint id:
         original *listed* prices, undiscounted) and 30-min p50 latency (ms) and
         throughput (tok/s) stats.
     GET /api/frontend/v1/stats/benchmark-scores?permaslug=P
-        per-endpoint scores: gpqa_diamond, tau_bench_verified_* (0-1).
+        per-endpoint AutoExacto scores (0-1), one entry per benchmark type. The
+        type names drift (gpqa_diamond -> gpqa_diamond_unsat, tau_bench_verified_*
+        was replaced by toolcall_schema_fuzz, and vgi_bench appeared): every
+        family the model actually has becomes its own CSV/table column, so a
+        rename or a new benchmark adds a column instead of emptying the plot.
     GET /api/frontend/v1/stats/tool-call-error-rate?permaslug=P&timeRange=R
     GET /api/frontend/v1/stats/structured-output-error-rate?permaslug=P&timeRange=R
         daily percentage series per endpoint; averaged into one number.
@@ -48,22 +52,29 @@ Outputs (default dir ./openrouter-reports, override with -o):
 Usage:
     openrouter_model_report.py z-ai/glm-5.3
     openrouter_model_report.py https://openrouter.ai/z-ai/glm-5.3 -o /tmp
+
+Every failure names the exact URL that failed. A model ref that 404s on the page
+also gets the closest ids from OpenRouter's public model list ("tencent-hy4-flash"
+-> "did you mean: tencent/hy4-flash?"), so a typo is not mistaken for downtime.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import difflib
 import json
 import re
 import statistics
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 OR_BASE = "https://openrouter.ai"
 FRONTEND = f"{OR_BASE}/api/frontend/v1"
+CATALOG_URL = f"{OR_BASE}/api/v1/models"
 UA = "Mozilla/5.0 (X11; Linux x86_64) openrouter-model-report/1.0"
 
 DEFAULT_OUTPUT_DIR = Path("openrouter-reports")
@@ -85,11 +96,29 @@ CSV_COLUMNS = [
     "latency p50 (s)",
     "throughput p50 (tok/s)",
     "uptime 3d (%)",
-    "GPQA diamond (%)",
-    "TAU-Bench (%)",
     "tool-call error rate (avg %)",
     "structured output error rate (avg %)",
 ]
+
+# Row key for each CSV_COLUMNS entry, in the same order (see write_csv).
+CSV_KEYS = [
+    "provider",
+    "privacy",
+    "eff_price",
+    "quantization",
+    "eff_in",
+    "eff_out",
+    "lst_in",
+    "lst_out",
+    "lst_cache",
+    "cache_hit",
+    "latency",
+    "throughput",
+    "uptime",
+    "tc_err",
+    "so_err",
+]
+assert len(CSV_KEYS) == len(CSV_COLUMNS)
 
 # Blended price split for agentic workflows: 99% input / 1% output tokens.
 # Consensus sources:
@@ -114,29 +143,180 @@ EXTRA_COLUMNS = [
     "context",
 ]
 
+# AutoExacto benchmarks (the model page's "AutoExacto benchmarks" card). Maps a
+# benchmark_type family to the name the card uses. Types are matched exactly
+# first, then by the longest key that prefixes them, so tau_bench_verified_airline
+# and tau_bench_verified_retail collapse into one TAU-Bench column (averaged)
+# and tau2_bench_airline into Tau2-Bench. An unknown family still gets a column,
+# under a prettified name: these names have already churned twice, and a third
+# rename must add a column rather than silently empty the benchmark plot again.
+BENCH_LABELS = {
+    "gpqa_diamond_unsat": "GPQA Unsat",
+    "gpqa_diamond": "GPQA Diamond",
+    "toolcall_schema_fuzz": "TCF",
+    "tau2_bench": "Tau2-Bench",
+    "tau_bench_verified": "TAU-Bench",
+    "tau_bench": "TAU-Bench",
+    "vgi_bench": "VGI-Bench",
+}
+# Row-key prefix for benchmark columns (the family key follows).
+BENCH_PREFIX = "bench_"
+# Scatter-axis preference: reasoning quality on X, tool-calling quality on Y —
+# the two Auto Exacto routes on. Rank 2 families stay table/CSV-only.
+BENCH_AXIS_PREFIXES = (("gpqa", 0), ("toolcall", 1), ("tau", 1))
+
+
+def bench_family(btype: str) -> str:
+    """benchmark_type -> family key that its sub-variants collapse into."""
+    if btype in BENCH_LABELS:
+        return btype
+    for key in sorted(BENCH_LABELS, key=len, reverse=True):
+        if btype.startswith(f"{key}_"):
+            return key
+    return btype
+
+
+def bench_axis(family: str) -> int:
+    for prefix, rank in BENCH_AXIS_PREFIXES:
+        if family.startswith(prefix):
+            return rank
+    return 2
+
+
+def bench_label(family: str) -> str:
+    """Family key -> column name: OpenRouter's own label, else prettified."""
+    return BENCH_LABELS.get(family) or family.replace("_", " ").title()
+
+
+def bench_columns(coverage: dict[str, int]) -> list[dict]:
+    """{family: endpoints scored} -> column specs, in plot-axis order.
+
+    Rank 0 first, then rank 1 (that pair is what the scatter draws), then the
+    rest most-covered first. The dicts are the HTML table's column descriptors
+    (`k`, `label`, `num`) plus the CSV header and the plot-title short name.
+    """
+    return [
+        {
+            "family": f,
+            "k": f"{BENCH_PREFIX}{f}",
+            "label": f"{bench_label(f)} (%)",
+            "short": bench_label(f),
+            "num": True,
+        }
+        for f in sorted(
+            coverage, key=lambda f: (bench_axis(f), -coverage[f], bench_label(f))
+        )
+    ]
+
 
 class FetchError(RuntimeError):
-    pass
+    """A request failed permanently. `status` is the HTTP code, if any."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
-def http_json(url: str, *, retries: int = 3) -> dict | list:
-    """GET a URL and parse the JSON body, with retries on transient failures."""
+def _http_error(exc: urllib.error.HTTPError, url: str) -> FetchError:
+    """HTTPError -> FetchError that names the URL and quotes the server's text."""
+    reason = (exc.reason or "").strip()
+    msg = f"GET {url} -> HTTP {exc.code} {reason}".rstrip()
+    try:
+        body = exc.read(4096).decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - the body is a nicety, not the message
+        body = ""
+    detail = ""
+    try:
+        err = json.loads(body).get("error")
+        detail = err.get("message", "") if isinstance(err, dict) else str(err or "")
+    except (json.JSONDecodeError, AttributeError):
+        # HTML error pages carry nothing useful; short one-liners do.
+        if "<" not in body[:1]:
+            detail = re.sub(r"\s+", " ", body).strip()
+    if detail:
+        msg += f": {detail[:200]}"
+    return FetchError(msg, status=exc.code)
+
+
+def http_raw(
+    url: str, *, accept: str = "application/json", retries: int = 3
+) -> tuple[bytes, str]:
+    """GET a URL -> (body, final URL after redirects).
+
+    Transport errors, 429s and 5xx are retried; every other 4xx is permanent, so
+    it fails on the first attempt and the message names the exact URL that
+    answered (a mistyped model ref and a dead API path look identical otherwise).
+    """
     last_exc: Exception | None = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(
-                url, headers={"User-Agent": UA, "Accept": "application/json"}
+                url, headers={"User-Agent": UA, "Accept": accept}
             )
             with urllib.request.urlopen(req, timeout=60) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except Exception as exc:  # noqa: BLE001 - retry any transport/parse error
+                return resp.read(), resp.geturl()
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (408, 429) and exc.code < 500:
+                raise _http_error(exc, url) from exc
             last_exc = exc
-            if attempt + 1 < retries:
-                time.sleep(1.5 * (attempt + 1))
-    raise FetchError(f"GET {url} failed: {last_exc}") from last_exc
+        except Exception as exc:  # noqa: BLE001 - retry any transport error
+            last_exc = exc
+        if attempt + 1 < retries:
+            time.sleep(1.5 * (attempt + 1))
+    raise FetchError(f"GET {url} failed after {retries} attempts: {last_exc}") from (
+        last_exc
+    )
 
 
-def parse_model_ref(ref: str) -> tuple[str, str]:
+def http_json(url: str, *, retries: int = 3) -> dict | list:
+    """GET a URL and parse the JSON body (see http_raw for retry behavior)."""
+    body, _ = http_raw(url, accept="application/json", retries=retries)
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FetchError(f"GET {url} -> response was not JSON: {exc}") from exc
+
+
+def _norm_id(ref: str) -> str:
+    """Model id for fuzzy comparison: case and -_. / are stylistic."""
+    return re.sub(r"[-_./:]", "", ref.lower())
+
+
+def suggest_models(ref: str, *, limit: int = 3) -> list[str]:
+    """OpenRouter ids closest to a ref that 404'd, from the public model list.
+
+    A missing slash scores 1.0 ("tencent-hy4-flash" -> "tencent/hy4-flash").
+    Returns [] when the catalog is unreachable: the hint is a convenience, the
+    404 message always stands on its own.
+    """
+    try:
+        catalog = http_json(CATALOG_URL, retries=1)
+    except FetchError:
+        return []
+    data = catalog.get("data") if isinstance(catalog, dict) else None
+    if not isinstance(data, list):
+        return []
+    # `:batch`/`:tee` are endpoint variants and `~author/x` are search aliases;
+    # only plain ids can be passed back to this script usefully.
+    ids = sorted(
+        {
+            m["id"]
+            for m in data
+            if isinstance(m, dict)
+            and isinstance(m.get("id"), str)
+            and ":" not in m["id"]
+            and not m["id"].startswith("~")
+        }
+    )
+    needle = _norm_id(ref)
+    scored = sorted(
+        ((difflib.SequenceMatcher(None, needle, _norm_id(i)).ratio(), i) for i in ids),
+        key=lambda t: (-t[0], t[1]),
+    )
+    return [i for score, i in scored[:limit] if score >= 0.6]
+
+
+def parse_model_ref(ref: str) -> tuple[str, str | None]:
     """Model URL, author/slug or dated permaslug -> (author/slug, permaslug-or-None)."""
     ref = ref.strip().rstrip("/")
     m = re.match(
@@ -150,15 +330,22 @@ def parse_model_ref(ref: str) -> tuple[str, str]:
 
 
 def resolve_permaslug(model: str) -> tuple[str, str]:
-    """Model page HTML -> (permaslug, variant). Raises on failure."""
+    """Model page HTML -> (permaslug, variant). Raises FetchError on failure."""
     url = f"{OR_BASE}/{model}"
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        html = resp.read().decode("utf-8", errors="replace")
-        # Final URL after redirects (openrouter.ai canonicalizes spellings).
-        canonical = re.sub(
-            r"^(https?://)?(www\.)?openrouter\.ai/", "", resp.geturl()
-        ).strip("/")
+    try:
+        raw, final_url = http_raw(url, accept="text/html")
+    except FetchError as exc:
+        # A 404 here almost always means the model ref is wrong, not the site.
+        if exc.status != 404:
+            raise
+        sug = suggest_models(model)
+        hint = f"\n  did you mean: {', '.join(sug)}?" if sug else ""
+        raise FetchError(f"model {model!r} not found: {exc}{hint}", exc.status) from exc
+    html = raw.decode("utf-8", errors="replace")
+    # Final URL after redirects (openrouter.ai canonicalizes spellings).
+    canonical = re.sub(r"^(https?://)?(www\.)?openrouter\.ai/", "", final_url).strip(
+        "/"
+    )
     candidates = re.findall(r'permaslug\\?":\\?"([^"\\]+)', html)
     permaslug = None
     for base in (model, canonical):
@@ -228,8 +415,11 @@ def collect(
 ) -> dict:
     """Fetch everything and return the report payload."""
     model, permaslug_hint = parse_model_ref(model)
-    if permaslug_hint:
-        permaslug, variant = permaslug_hint, (variant_arg or "standard")
+    if permaslug_arg or permaslug_hint:
+        permaslug, variant = (
+            permaslug_arg or permaslug_hint,
+            (variant_arg or "standard"),
+        )
     else:
         permaslug, variant = resolve_permaslug(model)
     if variant_arg:
@@ -241,8 +431,9 @@ def collect(
     if isinstance(endpoints, dict) and "data" in endpoints:
         endpoints = endpoints["data"]
 
-    # Per-endpoint scores. Only the benchmark types the model actually has are
-    # returned; gpqa_diamond and tau_bench_verified_* are the ones we map.
+    # Per-endpoint AutoExacto scores: one entry per benchmark type and endpoint,
+    # grouped into families (see bench_family) because OpenRouter splits a
+    # benchmark into sub-variants and renames the whole thing between releases.
     scores = http_json(f"{FRONTEND}/stats/benchmark-scores?permaslug={permaslug}")
     if isinstance(scores, dict) and "data" in scores:
         scores = (
@@ -274,6 +465,7 @@ def collect(
     eff_summaries = unwrap(eff).get("providerSummaries", [])
 
     by_id: dict[str, dict] = {}
+    bench_coverage: dict[str, int] = {}
 
     def bucket(endpoint_id: str) -> dict:
         return by_id.setdefault(endpoint_id, {})
@@ -281,17 +473,13 @@ def collect(
     for s in scores:
         eid = s.get("endpoint_id")
         if not eid:
-            continue  # "auto-routing" pseudo entry
-        btype = s["benchmark_type"]
-        if btype == "gpqa_diamond":
-            bucket(eid)["gpqa"] = s["score"]
-        elif btype.startswith("tau"):
-            # tau_bench_verified_{airline,retail,telecom,...}: average the
-            # variants the model actually has into one TAU-Bench column.
-            bucket(eid).setdefault("tau_scores", []).append(s["score"])
-    for eid, b in list(by_id.items()):
-        if b.get("tau_scores"):
-            b["tau"] = statistics.mean(b.pop("tau_scores"))
+            continue  # "auto-routing" pseudo entry: OpenRouter's own baseline run
+        score = s.get("score")
+        if score is None:
+            continue
+        bucket(eid).setdefault("bench", {}).setdefault(
+            bench_family(s["benchmark_type"]), []
+        ).append(score)
 
     for e in tc_err:
         for eid, v in e["y"].items():
@@ -344,6 +532,16 @@ def collect(
             eff_in = per_m(pricing.get("prompt"))
         if eff_out is None:
             eff_out = per_m(pricing.get("completion"))
+        # One column per benchmark family the endpoint was scored on, averaged
+        # over that family's sub-variants and stored under a flat bench_* key.
+        bench = {
+            fam: pct(statistics.mean(vals), 1)
+            for fam, vals in (summ.get("bench") or {}).items()
+            if vals
+        }
+        for fam, val in bench.items():
+            if val is not None:
+                bench_coverage[fam] = bench_coverage.get(fam, 0) + 1
         row = {
             "provider": provider_label,
             "quantization": e.get("quantization") or "",
@@ -356,8 +554,6 @@ def collect(
             "latency": round(lat / 1000, 2) if lat is not None else None,
             "throughput": round(tput, 1) if tput is not None else None,
             "uptime": round(statistics.mean(up_series), 2) if up_series else None,
-            "gpqa": pct(bucket(eid).get("gpqa"), 1),
-            "tau": pct(bucket(eid).get("tau"), 1),
             "tc_err": bucket(eid).get("tc_err"),
             "so_err": bucket(eid).get("so_err"),
             "privacy": privacy(e.get("data_policy")),
@@ -367,6 +563,7 @@ def collect(
             "model": model,
             "permaslug": permaslug,
         }
+        row.update({f"{BENCH_PREFIX}{fam}": val for fam, val in bench.items()})
         if discount:
             # display_pricing already carries the effective (post-discount) price;
             # recompute the listed side from it when pricing_json is missing.
@@ -394,7 +591,10 @@ def collect(
         rows.append(row)
 
     if not rows:
-        raise FetchError(f"no endpoints returned for {permaslug} (variant {variant!r})")
+        raise FetchError(
+            f"no endpoints returned for {permaslug} (variant {variant!r}) from "
+            f"{FRONTEND}/stats/endpoint?permaslug={permaslug}&variant={variant}"
+        )
 
     # csv-display money fields: trim to 4 decimals
     for r in rows:
@@ -413,35 +613,23 @@ def collect(
         "permaslug": permaslug,
         "variant": variant,
         "time_range": time_range,
-        "columns": CSV_COLUMNS,
+        "bench_columns": bench_columns(bench_coverage),
+        "bench_coverage": bench_coverage,
+        "columns": CSV_COLUMNS + [c["label"] for c in bench_columns(bench_coverage)],
         "rows": rows,
     }
 
 
 def write_csv(payload: dict, path: Path) -> None:
+    bench = payload["bench_columns"]
     with open(path, "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
-        w.writerow(CSV_COLUMNS)
+        w.writerow(payload["columns"])
         for r in payload["rows"]:
             w.writerow(
                 [
-                    r["provider"],
-                    r["privacy"],
-                    r["eff_price"] if r["eff_price"] is not None else "",
-                    r["quantization"],
-                    r["eff_in"] if r["eff_in"] is not None else "",
-                    r["eff_out"] if r["eff_out"] is not None else "",
-                    r["lst_in"] if r["lst_in"] is not None else "",
-                    r["lst_out"] if r["lst_out"] is not None else "",
-                    r["lst_cache"] if r["lst_cache"] is not None else "",
-                    r["cache_hit"] if r["cache_hit"] is not None else "",
-                    r["latency"] if r["latency"] is not None else "",
-                    r["throughput"] if r["throughput"] is not None else "",
-                    r["uptime"] if r["uptime"] is not None else "",
-                    r["gpqa"] if r["gpqa"] is not None else "",
-                    r["tau"] if r["tau"] is not None else "",
-                    r["tc_err"] if r["tc_err"] is not None else "",
-                    r["so_err"] if r["so_err"] is not None else "",
+                    *("" if r.get(k) is None else r[k] for k in CSV_KEYS),
+                    *("" if r.get(c["k"]) is None else r[c["k"]] for c in bench),
                 ]
             )
 
@@ -580,7 +768,10 @@ table.tbl { border-collapse: collapse; width: 100%; font-variant-numeric: tabula
 
   <div class="notes">
     Sources: OpenRouter frontend stats API — stats/endpoint (pricing, data policy, p50 latency/throughput),
-    benchmark-scores (GPQA Diamond, TAU-Bench), tool-call-error-rate + structured-output-error-rate
+    benchmark-scores (the model page's <b>AutoExacto benchmarks</b>: one column per benchmark family,
+    named the way OpenRouter names them — GPQA Unsat, TCF (tool-call schema fuzz), VGI-Bench, …; the
+    benchmark plot uses the first two families, and a type OpenRouter renames or adds still gets its
+    own column), tool-call-error-rate + structured-output-error-rate
     (daily avg over __TIMERANGE__), effective-pricing (cache hit rate, and the
     effective input/output prices — the observed weighted price per M tokens,
     provider discounts plus the realized cache-hit mix; endpoints without traffic
@@ -621,11 +812,16 @@ const COLS = [
   {k: "latency",   label: "Latency p50 s",       num: true, fmt: v => f2(v)},
   {k: "throughput", label: "Throughput tok/s",   num: true, fmt: v => f1(v)},
   {k: "uptime",    label: "Uptime 3d %",         num: true, fmt: v => f2(v)},
-  {k: "gpqa",      label: "GPQA diamond %",      num: true, fmt: v => f1(v)},
-  {k: "tau",       label: "TAU-Bench %",         num: true, fmt: v => f1(v)},
   {k: "tc_err",    label: "Tool-call err avg %", num: true, fmt: v => f2(v)},
   {k: "so_err",    label: "Structured out err avg %", num: true, fmt: v => f2(v)},
 ];
+
+// AutoExacto benchmark families this report carries, ordered by the script:
+// reasoning family first, then tool-calling quality, then the rest. The labels
+// come from OpenRouter, so a renamed or newly added benchmark becomes a column
+// here without touching this template.
+const BENCH = (DATA.bench_columns || []).map(c => ({...c, fmt: v => f1(v)}));
+const ALL_COLS = COLS.concat(BENCH);
 
 // Per-model UI state; switching models preserves selections and sort order.
 const STATES = DATA.models.map(m => ({
@@ -661,7 +857,7 @@ function routingSlug(r){
 }
 function rowsSorted(){
   if (!sortKey) return ROWS.slice();
-  const col = COLS.find(c => c.k === sortKey);
+  const col = ALL_COLS.find(c => c.k === sortKey);
   return ROWS.slice().sort((a,b) => {
     let va = a[sortKey], vb = b[sortKey];
     const an = va == null || va === "", bn = vb == null || vb === "";
@@ -701,9 +897,6 @@ function niceTicks(min, max, want){
 }
 
 const PLOT_DEFS = [
-  {id: "q", title: "GPQA Diamond vs TAU-Bench", x: "gpqa", y: "tau",
-   xl: "GPQA Diamond (%)", yl: "TAU-Bench (%)", fx: f1, fy: f1,
-   gx: +1, gy: +1},   // higher is better on both axes
   {id: "e", title: "Tool call vs structured output error rate", x: "tc_err", y: "so_err",
    xl: "Tool-call error rate (avg %)", yl: "Structured output error rate (avg %)", fx: f2, fy: f2,
    gx: -1, gy: -1},   // lower error rate is better
@@ -712,9 +905,32 @@ const PLOT_DEFS = [
    gx: -1, gy: +1},   // cheaper input, faster output
 ];
 
+// The AutoExacto scatter: the first two benchmark families of the rows being
+// drawn (reasoning vs tool-calling quality — the signals Auto Exacto routes
+// on). With a single family, or a pair hardly any endpoint has both scores for,
+// it plots the score against throughput instead; with no scores at all the card
+// says so rather than rendering an empty plot.
+const THROUGHPUT_COL = {short: "Throughput", label: "Throughput (tok/s)", k: "throughput"};
+function benchPlotDef(rows){
+  const cols = BENCH.filter(c => rows.some(r => r[c.k] != null));
+  if (!cols.length) return {id: "q", title: "AutoExacto benchmarks", x: null, y: null,
+    xl: "", yl: "", fx: f1, fy: f1, gx: 1, gy: 1,
+    empty: "no AutoExacto benchmark scores published for these models"};
+  const x = cols[0];
+  const paired = c => rows.filter(r => r[x.k] != null && r[c.k] != null).length;
+  let y = cols.length > 1 && paired(cols[1]) > 1 ? cols[1] : THROUGHPUT_COL;
+  return {id: "q", title: `AutoExacto: ${x.short} vs ${y.short}`, x: x.k, y: y.k,
+    xl: x.label, yl: y.label, fx: f1, fy: f1,
+    gx: +1, gy: +1};   // higher is better on both axes
+}
+function plotDefs(rows){
+  return [benchPlotDef(rows), ...PLOT_DEFS];
+}
+
 const W = 470, H = 330, M = {l: 62, t: 34, r: 18, b: 52};
 
 function scales(def, rows){
+  if (def.x == null || def.y == null) return null;
   const pts = rows.filter(r => r[def.x] != null && r[def.y] != null);
   if (!pts.length) return null;
   const xs = pts.map(r => r[def.x]), ys = pts.map(r => r[def.y]);
@@ -732,15 +948,15 @@ function scales(def, rows){
   };
 }
 
-function drawPlots(hostId, rows){
+function drawPlots(hostId, rows, defs){
   const host = document.getElementById(hostId);
   host.innerHTML = "";
-  for (const def of PLOT_DEFS) {
+  for (const def of defs) {
     const card = document.createElement("div");
     card.className = "plot-card";
     const h = document.createElement("h3"); h.textContent = def.title; card.appendChild(h);
     const sc = scales(def, rows);
-    if (!sc) { card.insertAdjacentHTML("beforeend", '<div style="padding:40px;color:var(--muted)">no data</div>'); host.appendChild(card); continue; }
+    if (!sc) { card.insertAdjacentHTML("beforeend", `<div style="padding:40px;color:var(--muted)">${def.empty || "no data"}</div>`); host.appendChild(card); continue; }
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("width", W); svg.setAttribute("height", H);
@@ -845,7 +1061,7 @@ function drawPlots(hostId, rows){
 /* ---------- tooltip ---------- */
 const tt = document.getElementById("tooltip");
 function showTip(ev, r){
-  const cells = COLS.map(c => `<tr><td>${esc(c.label)}</td><td>${c.fmt ? c.fmt(r[c.k]) : esc(r[c.k] ?? "—")}</td></tr>`);
+  const cells = ALL_COLS.map(c => `<tr><td>${esc(c.label)}</td><td>${c.fmt ? c.fmt(r[c.k]) : esc(r[c.k] ?? "—")}</td></tr>`);
   const head = r.__modelname
     ? `<b>${esc(r.__modelname)}</b> <span style="color:var(--muted)">${esc(r.provider)} · ${esc(r.tag)}</span>`
     : `<b>${esc(r.provider)}</b> <span style="color:var(--muted)">${esc(r.tag)}${r.quantization ? " · " + esc(r.quantization) : ""}</span>`;
@@ -862,13 +1078,13 @@ function hideTip(){ tt.style.display = "none"; }
 /* ---------- table ---------- */
 function renderTable(){
   const tbl = document.getElementById("tbl");
-  const head = "<thead><tr>" + COLS.map(c => {
+  const head = "<thead><tr>" + ALL_COLS.map(c => {
     const arrow = sortKey === c.k ? (sortDir > 0 ? " ▲" : " ▼") : "";
     return `<th data-k="${c.k}">${esc(c.label)}${arrow}</th>`;
   }).join("") + "</tr></thead>";
   const body = "<tbody>" + rowsSorted().map(r => {
     const off = selected.has(r.endpoint_id) ? "" : " off";
-    const tds = COLS.map(c => {
+    const tds = ALL_COLS.map(c => {
       let v;
       if (c.fmt) v = c.fmt(r[c.k]);
       else v = r[c.k] == null || r[c.k] === "" ? "—" : esc(r[c.k]);
@@ -923,7 +1139,7 @@ function routingFor(i){
   // Build one model's openRouterRouting from its saved state. Only the active
   // model's state lives in globals; switching models flushes it into STATES.
   const st = STATES[i];
-  const col = COLS.find(c => c.k === st.sortKey);
+  const col = ALL_COLS.find(c => c.k === st.sortKey);
   const sorted = DATA.models[i].rows.slice().sort((a, b) => {
     let va = a[st.sortKey], vb = b[st.sortKey];
     const an = va == null || va === "", bn = vb == null || vb === "";
@@ -994,7 +1210,7 @@ function updateModelsJson(){
 
 /* ---------- sidebar + header ---------- */
 /* ---------- summary tab: cheapest selected provider per model ---------- */
-const S_COLS = [{k: "model", label: "Model", str: true}, ...COLS];
+const S_COLS = [{k: "model", label: "Model", str: true}, ...ALL_COLS];
 const S_STATE = {sortKey: "eff_price", sortDir: 1};   // cheapest model first
 
 function summaryRows(){
@@ -1049,7 +1265,8 @@ function renderSummary(){
   tbl.querySelectorAll("tr.row").forEach(tr => {
     if (tr.dataset.id) tr.addEventListener("click", () => toggleId(tr.dataset.id));
   });
-  drawPlots("splots", summaryRows().filter(r => r.endpoint_id));
+  const srows = summaryRows().filter(r => r.endpoint_id);
+  drawPlots("splots", srows, plotDefs(srows));
 }
 
 function renderSidebar(){
@@ -1131,7 +1348,7 @@ function renderAll(){
     view === "merge" || (view === "model" && hasOverride(DATA.models[cur], cur))
       ? "block" : "none";
   if (view === "summary") { renderSummary(); return; }
-  renderTable(); drawPlots("plots", ROWS); updateModelsJson();
+  renderTable(); drawPlots("plots", ROWS, plotDefs(ROWS)); updateModelsJson();
 }
 renderSidebar();
 renderAll();
@@ -1142,7 +1359,16 @@ renderAll();
 
 
 def write_html(payloads: list, path: Path) -> None:
-    data = json.dumps({"models": payloads}, ensure_ascii=False).replace("</", "<\\/")
+    # Union of every model's benchmark families, in axis order: the tables and
+    # the summary tab carry all of them, not just the first model's.
+    coverage: dict[str, int] = {}
+    for p in payloads:
+        for fam, n in p["bench_coverage"].items():
+            coverage[fam] = coverage.get(fam, 0) + n
+    data = json.dumps(
+        {"models": payloads, "bench_columns": bench_columns(coverage)},
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
     title = (
         f"{payloads[0]['name']} — provider report"
         if len(payloads) == 1
