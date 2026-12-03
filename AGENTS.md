@@ -548,8 +548,14 @@ Architecture knowledge absent from GGUFs lives in tables here, mirroring llama.c
 `_recurrent_state_group()`, `_ARCH_MTP_NO_CACHE`, `_ARCH_INDEXER_KV`,
 `_ARCH_INDEXER_SIDE_CACHE` with `_INDEXER_KPOOL_ROW_SLOTS`,
 `_ARCH_INDEXER_TOP_K_GATED`, `_ple_conv_state_group()`, `_ARCH_K_ONLY_CACHE`,
-`_ARCH_NO_KVARN`, `_loop_schedule` (repeated passes and aliased visits), DeepSeek-V4 /
-V4.1 side caches, and SWA tail clamps. `-v` adds the per-group KV derivation.
+`_ARCH_NO_KVARN`, `_DSV4_HYBRID_FULL` (`ernie5_5`: per-layer `compress_ratios` pick the
+layer group **and** the row width — ratio 0 is a full-context `[kv | rope | indexer key]`
+row, ratio 128 is a compressed `hca` cache, its 128-token raw window and the f32
+compressor state, all at `key_length_swa`), `_ARCH_EXACT_KV` (graphs that assert an
+unquantized K, so only an unquantized f16 / bf16 KV cache can run), `_loop_schedule`
+(repeated
+passes and aliased visits), DeepSeek-V4 / V4.1 side caches, and SWA tail clamps. `-v` adds
+the per-group KV derivation.
 
 ### `scripts/llama-cpp-changelog.py`
 

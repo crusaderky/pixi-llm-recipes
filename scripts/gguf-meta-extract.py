@@ -62,6 +62,7 @@ import math
 import re
 import sys
 import textwrap
+from typing import NamedTuple
 from urllib.parse import unquote, urlparse
 
 import requests
@@ -838,15 +839,56 @@ _INDEXER_FULL_TRUE = {"full", "1", "true", "yes"}
 # be sized as if they were real. `hy_v4_flash` is masked twice over: its 576-dim
 # latent fails the head-dim test as well, and the arch does not exist in the
 # KVarN fork at all (`-ctk kvarnN` and this model cannot be combined today).
+# `ernie5_5` shares the DeepSeek-V4 cache class (see `_DSV4_HYBRID_FULL`), so it
+# is absent from the KVarN fork for the same reason as `deepseek4`, and its 704-dim
+# base row would fail the head-dim test even if it did not.
 _ARCH_NO_KVARN = {
     "deepseek32",
     "deepseek4",
     "deepseek41",
+    "ernie5_5",
     "glm-dsa",
     "hyv4",
     "hy_v4",
     "hy_v4_flash",
 }
+
+# Architectures that can only ever run an exact (f16 / bf16) KV cache: their graph
+# asserts an unquantized K and aborts rather than falling back --
+# `GGML_ASSERT(!ggml_is_quantized(k->type))` in
+# `llama_model_ernie5_5::graph::build_mla_out`. It is hit while the `llama_context`
+# ctor calls `sched_reserve()` to build its worst-case graph, i.e. before the first
+# token, so a `-ctk qN_0 -ctv qN_0` run aborts at startup. A lone `-ctk qN_0` never
+# gets that far: `-ctv` keeps its own f16 default and `llama_init_from_model`
+# refuses the mismatch first ("does not support different K and V cache types").
+# Sizing a quantized cache is sizing a run that cannot exist, and only the exact
+# type is reported (`KV_EXACT_QUANTS`).
+_ARCH_EXACT_KV = {"ernie5_5"}
+
+# DeepSeek-V4 hybrids that keep their `compress_ratios == 0` blocks in a
+# *full-context* cache. ERNIE 5.5 (`src/models/ernie5-5.cpp`, PR #31925) builds a
+# `llama_kv_cache_dsv4` whose raw half is an iSWA pair: the base half holds the
+# ratio-0 MLA layers at full context, the SWA half the ratio-128 HCA layers at a
+# 128-token window, and `is_swa_impl[il]` comes straight from the ratio. Its
+# loader accepts no ratio but 0 and 128.
+#
+# Two consequences ModelKV cannot express with one key/value dim pair, so the
+# hybrid gets both halves sized separately:
+#
+#   * the base row is NOT `attention.key_length`. That key here is only the MQA
+#     projection's output (`kv_lora_rank + n_rot` = 576); the loader overwrites
+#     `n_embd_head_k_full` with `kv_lora_rank + n_rot + indexer.key_length` (704)
+#     because the DSA indexer key is appended to the same row and read back as a
+#     tail view. V is a view of the row's latent prefix, so `value_length` stays 0.
+#   * the HCA layers cache 512-dim rows (`n_embd_head_k_swa`), not 704. Pricing
+#     them at the base width -- what one shared `key_dim` forces -- is wrong twice
+#     over, so they are reported entirely as compressed groups instead of as
+#     ModelKV's sliding-window group.
+_DSV4_HYBRID_FULL = {"ernie5_5"}
+
+# llama.cpp's default `-ub`, which the raw cache adds to its window when it sizes
+# the SWA half: `GGML_PAD(min(n_ctx, n_swa + n_ubatch), 256)` rows per sequence.
+_DSV4_RAW_WINDOW_UBATCH = 512
 
 # DeepSeek-V4 compressed caches, mirroring llama-kv-cache-dsv4.cpp: the only two
 # `attention.compress_ratios` values the loader accepts (0 = no compressed cache
@@ -880,13 +922,17 @@ KV_QUANTS = (
     ("kvarn3", 2048),
 )
 
+# What `_ARCH_EXACT_KV` architectures are reported at: the row a run can actually
+# start with (see `_kv_quants`).
+KV_EXACT_QUANTS = (("f16", 0),)
+
 # One sequence: the estimate is for a single llama-cli / llama-server slot. The
 # f16 exact-tail overlay ModelKV adds is per-sequence, so raise this to size a
 # multi-slot deployment.
 KV_N_PARALLEL = 1
 
 
-def _kv_quants(spec):
+def _kv_quants(spec, arch=None):
     """The (quant, tail) pairs to report on for `spec`.
 
     `KV_QUANTS` verbatim for a model KVarN can quantize. Otherwise -- head dims
@@ -897,10 +943,16 @@ def _kv_quants(spec):
     all (`fail_if_unsupported`), so a kvarn row would size a run that cannot
     exist. The tails are unaffected -- `--kv-tail-tokens` is independent of KVarN.
 
+    `KV_EXACT_QUANTS` alone for `_ARCH_EXACT_KV`: such a model asserts an
+    unquantized K in its graph, so every quantized row would size a run that
+    aborts while the context is created (`sched_reserve`), before the first token.
+
     Deduplicated, because a fallback `kvarn5 -> q5_0` then sizes the same
     allocation as the plain `q5_0` row: two rows for one allocation read as two
     measurements.
     """
+    if arch in _ARCH_EXACT_KV:
+        return KV_EXACT_QUANTS
     if spec.support_kvarn:
         return KV_QUANTS
     fallback = ((KVARN_FALLBACK.get(q, q), t) for q, t in KV_QUANTS)
@@ -1002,8 +1054,129 @@ def _indexer_full_flags(md, arch, n_layer):
     return [bool(pattern[il]) if il < len(pattern) else False for il in range(n_layer)]
 
 
+class _Dsv4Hybrid(NamedTuple):
+    """Layout of a `compress_ratios`-driven DeepSeek-V4 hybrid (`_DSV4_HYBRID_FULL`).
+
+    ``full_dim`` is the row of the raw cache's base half, which holds every
+    ``ratios == 0`` block at full context; ``swa_dim`` is the row of the
+    ``ratios != 0`` blocks, at both their window and their compressed cache;
+    ``window`` is that window in tokens. Widths in elements, K-only.
+    """
+
+    ratios: list
+    full_dim: int
+    swa_dim: int
+    window: int
+
+
+def _dsv4_hybrid_layout(md, arch, n_layer, key_length):
+    """The `_Dsv4Hybrid` the arch's loader ends up with, or None when the GGUF
+    does not describe one -- the caller then falls back to the ordinary
+    sliding-window path, which warns.
+
+    Ratios the loader refuses are reported and carried anyway: the figures below
+    then describe a build that will not start, and saying so beats sizing nothing.
+    """
+    ratios = _norm_per_layer(md.get(f"{arch}.attention.compress_ratios"), n_layer)
+    if not ratios:
+        sys.stderr.write(
+            f"WARNING: '{arch}' carries no per-layer attention.compress_ratios, so "
+            "which layers hold a full-context cache and which a compressed one is "
+            "unknown -- the KV-cache figures below size every layer at the full "
+            "context.\n"
+        )
+        return None
+    bad = sorted({r for r in ratios if r and r != _DSV4_HCA_RATIO})
+    if bad:
+        sys.stderr.write(
+            f"WARNING: '{arch}' declares compression ratios {bad}; its loader "
+            f"supports 0 and {_DSV4_HCA_RATIO} only, so the KV-cache figures below "
+            "describe a build that refuses to load.\n"
+        )
+    # `n_embd_head_k_full` is overwritten by the loader, not read from the GGUF:
+    # `kv_lora_rank + n_rot + indexer_head_size`. `attention.key_length` already
+    # is `kv_lora_rank + n_rot` on this layout (the MQA projection's width), so it
+    # stands in when the GGUF names the rank without the rope dims, or neither.
+    n_rot = int(md.get(f"{arch}.rope.dimension_count") or 0)
+    kv_lora = md.get(f"{arch}.attention.kv_lora_rank")
+    full_dim = int(kv_lora) + n_rot if kv_lora else key_length
+    indexer_dim = md.get(f"{arch}.attention.indexer.key_length")
+    if indexer_dim:
+        # the DSA indexer key is appended to the same row and read back as a tail
+        # view, so it is part of the allocation
+        full_dim += int(indexer_dim)
+    return _Dsv4Hybrid(
+        ratios=ratios,
+        full_dim=full_dim,
+        # `n_embd_head_k(il)` answers with `n_embd_head_k_swa` on those layers
+        swa_dim=int(md.get(f"{arch}.attention.key_length_swa") or key_length),
+        window=int(md.get(f"{arch}.attention.sliding_window") or 0),
+    )
+
+
+def _dsv4_hybrid_groups(md, arch, head_kv, hybrid):
+    """What the hybrid's ratio-128 layers cache, as `CompressedKV` groups.
+
+    Three allocations, and deliberately none of them ModelKV's sliding-window
+    group -- that group carries one head dim for the whole model and would price
+    these layers at the ratio-0 layers' wider row:
+
+      * `hca` -- `GGML_PAD(ceil(n_ctx / 128), 256)` compressed rows per sequence;
+      * `hca raw` -- the window half of the iSWA pair, `GGML_PAD(n_swa + n_ubatch,
+        256)` rows, so context-independent at every context worth sizing (below
+        that row count the raw cache really does shrink; not modelled);
+      * `hca state` -- the compressor ring, `ratio` rows of two f32 tensors of
+        `n_embd_state` per layer, and `n_embd_state` is `n_embd_head_k()` -- block
+        0's width, which on this layout is the HCA width.
+
+    There is no CSA cache and no separate lightning-indexer cache here: the index
+    key rides in the ratio-0 layers' row, already inside `hybrid.full_dim`.
+    """
+    hca = [il for il, r in enumerate(hybrid.ratios) if r]
+    if not hca:
+        return ()
+    return (
+        CompressedKV(
+            "hca",
+            len(hca),
+            _group_kv_heads(head_kv, hca),
+            hybrid.swa_dim,
+            0,  # K-only: dsv4_make_k_only()
+            ratio=_DSV4_HCA_RATIO,
+            pad=_DSV4_COMP_PAD,
+        ),
+        CompressedKV(
+            "hca raw",
+            len(hca),
+            _group_kv_heads(head_kv, hca),
+            hybrid.swa_dim,
+            0,
+            fixed_rows=hybrid.window + _DSV4_RAW_WINDOW_UBATCH,
+            pad=_DSV4_COMP_PAD,
+        ),
+        CompressedKV(
+            "hca state",
+            len(hca),
+            1,
+            hybrid.swa_dim,
+            hybrid.swa_dim,  # two f32 tensors per layer: kv + score
+            fixed_rows=_DSV4_HCA_RATIO,
+            elem_bpw=_DSV4_STATE_BPW,
+        ),
+    )
+
+
 def _compressed_groups(
-    md, arch, head_kv, key_length, value_length, cached, n_layer, n_main, tensors
+    md,
+    arch,
+    head_kv,
+    key_length,
+    value_length,
+    cached,
+    n_layer,
+    n_main,
+    tensors,
+    hybrid=None,
 ):
     """Cache groups an architecture allocates *besides* its token KV cache.
 
@@ -1034,7 +1207,15 @@ def _compressed_groups(
         row holding `[kv | index K]`, see `_dsv41_compressed_groups`; the raw
         token cache is likewise a 128-token window, and the separate
         lightning-indexer cache allocates nothing on this arch.
+      * `_DSV4_HYBRID_FULL` (`ernie5_5`) -- the compressed half only, see
+        `_dsv4_hybrid_groups`; its ratio-0 layers are ModelKV's full-attention
+        group, at the row width `hybrid.full_dim` supplies.
     """
+    if arch in _DSV4_HYBRID_FULL:
+        # `hybrid` is None when the GGUF carries no ratios to read; the layout is
+        # then unknown and `_model_kv_from_metadata` has already warned, so size
+        # nothing here rather than guess which layers are compressed.
+        return _dsv4_hybrid_groups(md, arch, head_kv, hybrid) if hybrid else ()
     if arch == "deepseek4":
         return _dsv4_compressed_groups(md, arch, head_kv, key_length, n_layer)
     if arch == "deepseek41":
@@ -1412,6 +1593,18 @@ def _model_kv_from_metadata(md, tensors=None):
     if is_mla or k_only:
         value_length = 0
 
+    # A DeepSeek-V4 hybrid driven by `attention.compress_ratios` overrules both
+    # numbers above: its full-context layers keep a wider row than the GGUF's
+    # `attention.key_length` (the index key rides in it) and the rest of its
+    # layers are sized separately, as compressed groups.
+    hybrid = (
+        _dsv4_hybrid_layout(md, arch, n_layer, key_length)
+        if arch in _DSV4_HYBRID_FULL
+        else None
+    )
+    if hybrid is not None:
+        key_length, value_length = hybrid.full_dim, 0
+
     head_kv = _norm_per_layer(head_kv, n_layer)
     if head_kv is None:
         return None
@@ -1435,7 +1628,17 @@ def _model_kv_from_metadata(md, tensors=None):
 
     swa = g("attention.sliding_window")
     swa_flags = None
-    if swa:
+    if hybrid is not None:
+        # The ratio says which layers are the sliding-window half of the raw
+        # cache, and those layers get no token-rate group at all (see
+        # `_dsv4_hybrid_groups`), so neither the pattern table nor the head-dim
+        # mismatch warning below applies to them.
+        swa_flags = [bool(r) for r in hybrid.ratios]
+    elif swa and arch not in _DSV4_HYBRID_FULL:
+        # A hybrid of that family whose ratios could not be read is left out on
+        # purpose: `_dsv4_hybrid_layout` has just said so in terms of what this
+        # model really caches, and "add it to _ARCH_SWA_PATTERN" is advice no
+        # pattern could follow for a layout driven by per-layer ratios.
         # The GGUF pattern key overrides only the period; the phase, and the
         # period itself when the key is absent, come from the arch's loader.
         period, dense_first = _ARCH_SWA_PATTERN.get(arch, (None, False))
@@ -1475,6 +1678,10 @@ def _model_kv_from_metadata(md, tensors=None):
     swa_layers = [il for il in cached if swa_flags and swa_flags[il]]
     swa_set = set(swa_layers)
     full_layers = [il for il in cached if il not in swa_set]
+    if hybrid is not None:
+        # The hybrid's window half is one of its compressed groups; leaving it
+        # here would charge it the full-context row width a second time.
+        swa_layers = []
 
     # Side caches allocated *in addition* to the token cache above; () for all
     # but the sparse-attention architectures. `tensors` is the fallback source
@@ -1489,6 +1696,7 @@ def _model_kv_from_metadata(md, tensors=None):
         n_layer,
         n_main,
         tensors or (),
+        hybrid=hybrid,
     )
 
     # A hybrid's recurrent blocks are not free: each holds a per-sequence f32
@@ -1539,6 +1747,17 @@ def _model_kv_from_metadata(md, tensors=None):
         # Hybrid: the remaining layers are conv / recurrent / linear-attention
         # blocks that keep a fixed-size state instead of a KV cache.
         attn_kind += f" ({n_recr} recurrent)"
+    # What the layer counts below deliberately do not add up to: on the
+    # `compress_ratios` hybrid the rest of the model's layers are in the
+    # compressed groups, not in `n_attn_layers`, and the layout line has to say
+    # where they went.
+    layout_extra = None
+    if hybrid is not None:
+        n_hca = sum(1 for r in hybrid.ratios if r)
+        layout_extra = (
+            f"{n_hca}x HCA at 1 compressed row per {_DSV4_HCA_RATIO} tok "
+            f"({hybrid.swa_dim} dims) + a {hybrid.window}-token raw window"
+        )
     # Layer counts for display come back out of the spec, so they carry the loop
     # expansion without this script ever multiplying anything. The *physical*
     # count and the schedule are only for display: a `sensenova_loop` GGUF already
@@ -1555,6 +1774,7 @@ def _model_kv_from_metadata(md, tensors=None):
         "n_full_layers": spec.full_attn_layers_all,
         "n_swa_layers": spec.sliding_window_layers_all,
         "swa_window": swa if swa_layers else None,
+        "layout_extra": layout_extra,
         "n_blocks": n_blocks,
         "n_recr_layers": n_recr,
         # Only the MTP blocks actually kept out of the main cache are worth
@@ -1672,7 +1892,8 @@ def estimate_context_vram(tensors, metadata, n_ctx=262144):
     if result is None:
         result = _model_kv_from_tensors(tensors, _n_loops(metadata))
     spec, info = result
-    kv_quants = _kv_quants(spec)
+    kv_quants = _kv_quants(spec, arch)
+    info["kv_exact_only"] = arch in _ARCH_EXACT_KV
     quant_bpw = {q: resolve_bpw(_effective_quant(q, arch)) for q, _ in kv_quants}
     # A KVarN cache also allocates an f16 staging ring, which bpw cannot express;
     # `_effective_quant` is what decides, since an `_ARCH_NO_KVARN` run stores the
@@ -2313,6 +2534,10 @@ def main():
                 f" (looped: {info['loop'][3]} physical layers -> "
                 f"{info['n_visits']} block visits)"
             )
+        # `6x full` alone would leave 37 of the 43 blocks unaccounted for: on the
+        # `compress_ratios` hybrid they cache compressed rows, not token rows.
+        if info.get("layout_extra"):
+            layout += ", " + info["layout_extra"]
         sys.stderr.write(
             f"\ncontext/scratch VRAM estimate (rough, KV cache by quant type):\n"
             f"  attention layout: {layout}\n"
@@ -2328,7 +2553,16 @@ def main():
         kv_quants = info["kv_quants"]
         labels = {(q, t): _kv_display_label(q, t, arch) for q, t in kv_quants}
         width = max(len(lbl) for lbl in labels.values())
-        if not info["spec"].support_kvarn:
+        if info.get("kv_exact_only"):
+            sys.stderr.write(
+                f"  note: '{arch}' asserts an unquantized K cache in its graph "
+                "(build_mla_out), so a\n        quantized -ctk aborts while the context "
+                "is created -- sched_reserve builds\n        the graph before the first "
+                "token -- instead of falling back, and a lone -ctk\n        with the "
+                "default f16 -ctv is refused earlier still. Only an unquantized\n"
+                "        (f16 / bf16) cache can run.\n"
+            )
+        elif not info["spec"].support_kvarn:
             sys.stderr.write("  note: KVarN is not usable for this model\n")
         if any(_effective_quant(q, arch) != q for q, _ in kv_quants):
             sys.stderr.write(

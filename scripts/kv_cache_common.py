@@ -1202,6 +1202,20 @@ MODEL_KV: dict[str, ModelKV] = {
         key_dim=128,
         value_dim=128,
     ),
+    # `minicpm5_moe` (`openbmb/MiniCPM5-15B-A2.5B-GGUF`). Plain GQA trunk:
+    # no SWA, MLA, recurrent blocks, MTP block or indexer, so `block_count` 28
+    # is exactly the cache layer count. `attention.head_count_kv` is the scalar
+    # 2 and key/value lengths are 128. `leading_dense_block_count` 1 makes block
+    # 0 dense and the other 27 MoE, but FFN choice does not touch the cache.
+    "MiniCPM5-15B-A2.5B": ModelKV(
+        full_attn_layers=28,
+        full_attn_kv_heads=2,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=128,
+        value_dim=128,
+    ),
     "Maple-Preview": ModelKV(
         full_attn_layers=6,
         full_attn_kv_heads=4,
