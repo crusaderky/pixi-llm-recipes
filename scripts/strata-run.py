@@ -22,9 +22,10 @@ things it does there are replaced here:
   keeps in the Hub cache. They are fetched into ``~/.cache/huggingface/hub`` instead
   (huggingface_hub, at the revision setup.py pins) and handed over through ``--gguf-dir``
   as a folder of symlinks, so llamacpp and Strata read the same blobs.
-* **Native .strata builds.** Inkling-2-Mini and Hy4-Flash ship complete builds and, for
-  Inkling's vision, extra `.strata` files; setup.py downloads, checks and places them itself
-  under `<data-dir>/models`, with a shape engine of their own. This wrapper must not hand
+* **Native .strata builds.** Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air ship complete
+  builds and, for Inkling's and Ling's vision, extra `.strata` files; setup.py downloads,
+  checks and places them itself under `<data-dir>/models`, with a shape engine of their own.
+  This wrapper must not hand
   those families `--gguf-dir` (that would make setup.py treat the build as somebody else's
   local GGUFs), and watches their files and engine component so a deleted build or an env
   that kept components elsewhere re-prepares once.
@@ -376,12 +377,14 @@ def gguf_dir(setup: ModuleType, family: str, model: str, vision: str) -> Path:
 def native_family(setup: ModuleType, family: str) -> ModuleType | None:
     """The setup.py helper of a family that installs its own .strata files, if any.
 
-    Inkling-2-Mini and Hy4-Flash both carry their own model/engine tables and a `files_of`
-    that names the build, the shared files and (when images are wanted) the vision shard.
+    Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air carry their own model/engine tables and a
+    `files_of` that names the build, the shared files and (when images are wanted) the vision
+    shard. Ling also names its optional MTP sidecar.
     """
     for attr, table in (
         ("inkling_family", "INKLING_FAMILIES"),
         ("hy4_family", "HY4_FAMILIES"),
+        ("ling32_family", "LING32_FAMILIES"),
     ):
         if family in getattr(setup, table, {}):
             return getattr(setup, attr, None)
@@ -398,22 +401,36 @@ def native_folder(data: Path, family: str) -> Path:
     return data / "models" / family
 
 
-def native_files(setup: ModuleType, family: str, model: str, vision: str) -> list[str]:
-    """The .strata files setup.py downloads for this family, build and vision choice."""
+def native_files(
+    setup: ModuleType, family: str, model: str, vision: str, mtp: bool | None = None
+) -> list[str]:
+    """The .strata files setup.py downloads for this family, build and vision choice.
+
+    Only Ling-3.2-Air has an optional MTP sidecar; its `files_of` takes an `mtp` keyword,
+    while the other native families' third argument means something else entirely.
+    """
     infos = native_family(setup, family)
     if infos is None:
         return []
-    return infos.files_of(model, vision not in ("no", "none", "off"))
+    want_vision = vision not in ("no", "none", "off")
+    if mtp is not None and hasattr(infos, "MTP_MODES"):
+        return infos.files_of(model, want_vision, mtp=mtp)
+    return infos.files_of(model, want_vision)
 
 
 def missing_native_files(
-    setup: ModuleType, data: Path, family: str, model: str, vision: str
+    setup: ModuleType,
+    data: Path,
+    family: str,
+    model: str,
+    vision: str,
+    mtp: bool | None = None,
 ) -> list[str]:
     """Native build files gone from the data dir, so a start has to re-prepare."""
     folder = native_folder(data, family)
     return [
         n
-        for n in native_files(setup, family, model, vision)
+        for n in native_files(setup, family, model, vision, mtp)
         if not (folder / n).is_file()
     ]
 
@@ -639,6 +656,7 @@ def main() -> int:
     own = family in own_path_table(setup)
     inkling = family in getattr(setup, "INKLING_FAMILIES", {})
     hy4 = family in getattr(setup, "HY4_FAMILIES", {})
+    ling = family in getattr(setup, "LING32_FAMILIES", {})
     native = native_family(setup, family) is not None
     tag = (fam["tag"] + model).lower()
     # setup.py writes its run configs in home(), which is ROOT outside Control mode.
@@ -658,13 +676,14 @@ def main() -> int:
             f"images: {fam['title']} has no image encoder yet ({ini_path()}'s vision ignored)"
         )
 
-    # Inkling drafts with DSpark and Hy4-Flash with DFly2; setup.py writes both into the
-    # config itself and neither is a --drafter choice this install path reads. Keep the
-    # profile's value for pin_drafting when it applies, but never hand it to setup.py.
+    # Inkling drafts with DSpark, Hy4-Flash with DFly2 and Ling with its own MTP sidecar;
+    # setup.py writes all three into the config itself and none is a --drafter choice this
+    # install path reads. Keep the profile's value for pin_drafting when it applies, but
+    # never hand it to setup.py.
     drafter = flag_value(pairs, "--drafter")
     if inkling and drafter:
         pairs = without(pairs, {"--drafter"})
-    elif hy4 and drafter:
+    elif (hy4 or ling) and drafter:
         pairs = without(pairs, {"--drafter"})
         drafter = None
     # Their setup paths ignore --kv (and Inkling's --kv-offload) too: their engines read
@@ -672,12 +691,17 @@ def main() -> int:
     kv = flag_value(pairs, "--kv")
     if inkling and kv:
         pairs = without(pairs, {"--kv"})
-    elif hy4 and kv:
+    elif (hy4 or ling) and kv:
         pairs = without(pairs, {"--kv"})
         kv = None
     kv_offload = flag_value(pairs, "--kv-offload")
     if inkling and kv_offload:
         pairs = without(pairs, {"--kv-offload"})
+
+    # Ling's MTP sidecar is optional; `mtp = off` in strata.ini means it is not downloaded,
+    # so a start must not insist on finding it in the data folder.
+    mtp = flag_value(pairs, "--mtp")
+    want_mtp = None if not ling else (mtp or "").lower() != "off"
 
     signature = prepare_signature(pairs)
     if own and has_flag(pairs, "--vram-reserve-mib"):
@@ -702,7 +726,7 @@ def main() -> int:
         reason = f"strata.ini changed: {signature_diff(prepared, signature)}"
     else:
         lost = (
-            missing_native_files(setup, data, family, model, vision)
+            missing_native_files(setup, data, family, model, vision, want_mtp)
             if native
             else missing_model_files(setup, family, model, vision)
         )
@@ -738,7 +762,7 @@ def main() -> int:
     # well: `pixi run strata-install` leaves a config that already says what strata.ini says,
     # so the next start rewrites nothing.
     ctx = flag_value(pairs, "--context")
-    if ctx and pin_context(config, ctx):
+    if ctx and pin_context(config, ctx, "--ctx" if ling else "--max-context"):
         setup.ok(f"context: {ctx} tokens ({config.name})")
 
     if inkling and kv and pin_kv(config, kv.lower()):
@@ -751,7 +775,7 @@ def main() -> int:
     # (what a config without the key means) is DFlash2 for a single request and the MTP once
     # `parallel` asks for more than one slot, so a `drafter = dflash2` that was never written
     # down would stop meaning DFlash2 at the second request slot.
-    if drafter and not hy4 and pin_drafting(config, drafter.lower()):
+    if drafter and not (hy4 or ling) and pin_drafting(config, drafter.lower()):
         setup.ok(f"drafter: {drafter} ({config.name})")
 
     if no_start:
@@ -763,7 +787,7 @@ def main() -> int:
     reserve = flag_value(pairs, "--vram-reserve-mib")
     if reserve and config_flag(config, "--vram-reserve-mib") == reserve:
         start = without(start, {"--vram-reserve-mib"})
-    if own:
+    if own or ling:
         # An own-path engine reads no `--vram-reserve-mib` at all (its arguments are
         # `--expert-vram`, `--expert-slots`, `--hybrid-rows`, `--cpu-threads`) and logs
         # "ignoring --vram-reserve-mib (not an option of this engine)" on every start that

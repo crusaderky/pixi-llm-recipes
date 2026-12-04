@@ -461,9 +461,9 @@ def model_configs(root: Path) -> list[Path]:
 def family_table(setup: ModuleType) -> dict:
     """Every family setup.py can prepare, as one `{name: entry}` table.
 
-    The pack families share one engine; `OWN_PATH_FAMILIES` (Qwen3.6), `HY4_FAMILIES` and
-    `INKLING_FAMILIES` bring their own files and engines. `PREVIEW_FAMILIES` is upstream's
-    older name for the first of those.
+    The pack families share one engine; `OWN_PATH_FAMILIES` (Qwen3.6), `HY4_FAMILIES`,
+    `INKLING_FAMILIES` and `LING32_FAMILIES` bring their own files and engines.
+    `PREVIEW_FAMILIES` is upstream's older name for the first of those.
     """
     return {
         **setup.FAMILIES,
@@ -471,6 +471,7 @@ def family_table(setup: ModuleType) -> dict:
         **(getattr(setup, "PREVIEW_FAMILIES", None) or {}),
         **(getattr(setup, "HY4_FAMILIES", None) or {}),
         **(getattr(setup, "INKLING_FAMILIES", None) or {}),
+        **(getattr(setup, "LING32_FAMILIES", None) or {}),
     }
 
 
@@ -533,12 +534,12 @@ def installed_context(pairs: Sequence[Pair] | None = None) -> str | None:
     if pairs is not None:
         config = active_config(pairs)
         if config:
-            ctx = config_flag(config, "--max-context")
+            ctx = config_flag(config, "--max-context") or config_flag(config, "--ctx")
             if ctx:
                 return ctx
     for root in app_dirs():
         for path in model_configs(root):
-            ctx = config_flag(path, "--max-context")
+            ctx = config_flag(path, "--max-context") or config_flag(path, "--ctx")
             if ctx:
                 return ctx
     return None
@@ -611,13 +612,14 @@ PRINT_RESOLVERS = {
 }
 
 
-def pin_context(config: Path, ctx: str) -> bool:
-    """Rewrite ``--max-context`` in a run config; True when it had to change.
+def pin_context(config: Path, ctx: str, flag: str = "--max-context") -> bool:
+    """Rewrite a run config's context flag; True when it had to change.
 
     setup.py's start path takes the engine's arguments from the config verbatim and ignores
     ``--context``, so the context strata.ini asks for is applied to the file itself.  Written
     the way setup.py writes it (``json.dumps(cfg, indent=1)``, whole-file, moved over the old
-    one) so a later setup run sees the same bytes it would have written.
+    one) so a later setup run sees the same bytes it would have written.  Ling-3.2-Air's
+    engine calls the flag ``--ctx``; every other family uses ``--max-context``.
     """
     cfg = read_config(config)
     if cfg is None:
@@ -625,8 +627,8 @@ def pin_context(config: Path, ctx: str) -> bool:
     args = cfg.get("args", [])
     if not isinstance(args, list):
         args = []
-    if "--max-context" in args:
-        i = args.index("--max-context") + 1
+    if flag in args:
+        i = args.index(flag) + 1
         if i < len(args) and args[i] == str(ctx):
             return False
         if i < len(args):
@@ -634,7 +636,7 @@ def pin_context(config: Path, ctx: str) -> bool:
         else:
             args.append(str(ctx))
     else:
-        args += ["--max-context", str(ctx)]
+        args += [flag, str(ctx)]
     cfg["args"] = args
     write_config(config, cfg)
     return True
