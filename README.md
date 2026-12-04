@@ -142,9 +142,10 @@ They are served on demand after starting the router `pixi r start-llamacpp`.
 | Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
 | Strata    | Hy4-Flash          | ~3.2 | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
 | llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
-| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
+| llama.cpp | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 21.1 GiB<sup>3</sup> | 1,074 tok/s         | 90 tok/s           | ✅     |
 | llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
 | llama.cpp | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
+| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
 | llama.cpp | MiniCPM5-15B-A2.5B | 4.86 | 8.5 GiB   | 512k q5/q4     | 18.1 GiB             | 5,631 tok/s         | 170 tok/s          | 🔴     |
 | llama.cpp | LFM3-1.7B          | 6.56 | 1.5 GiB   | 256k q8/q5     | 3.8 GiB              | 16,048 tok/s        | 239 tok/s          | 🔴     |
 | llama.cpp | LFM3-VL-2B         | 6.57 | 1.6 GiB   | 128k q8/q5     | 3.3 GiB              | 15,800 tok/s        | 238 tok/s          | ✅     |

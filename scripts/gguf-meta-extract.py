@@ -561,6 +561,12 @@ _ARCH_MTP_NO_CACHE = {
     "hy_v4_flash",
     "glm-dsa",
     "deepseek32",
+    # `qwen4exp`'s QSA MTP block is a full-attention layer, but the trunk's
+    # `filter_attn` / `filter_idx` both require `il < n_layer()`; the MTP context
+    # allocates that one block on its own only for speculative decoding
+    # (llama-model.cpp). Qwen4-35B-A3B's 41 blocks (40 trunk + 1 MTP) therefore
+    # cache 10 layers, not the 11 its GGUF's `attn_k` tensor count suggests.
+    "qwen4exp",
     # `sensenova_loop`'s MTP head is a `qwen35`-style dense block: llama-model.cpp
     # puts the arch in `mtp_on_hybrid_qwen` (its MTP context is a plain attention
     # cache, built only for speculative decoding) and its hybrid filters are

@@ -710,6 +710,44 @@ MODEL_KV: dict[str, ModelKV] = {
             CompressedKV("ple conv state", 1, 1, 92160, 0, fixed_rows=1, elem_bpw=32.0),
         ),
     ),
+    # `qwen4exp` again, in the smaller 35B-A3B shape checked against
+    # `unsloth/Qwen4-35B-A3B-GGUF/UD-IQ4_XS`. The header carries `block_count`
+    # 41, `nextn_predict_layers` 1 and a 41-entry `attention.recurrent_layers`
+    # array: 30 recurrent trunk blocks, 10 full-attention trunk blocks and one
+    # full-attention MTP block. That last block has `attn_k`/`attn_v` tensors,
+    # but the trunk's `filter_attn` / `filter_idx` in llama-model.cpp require
+    # `il < n_layer()`; the MTP block is allocated only in a separate
+    # speculative-decoding context. So the main cache has **10** layers, not
+    # the 11 an `attn_k` tensor count suggests (this is why qwen4exp now joins
+    # `_ARCH_MTP_NO_CACHE` in the extractor). `head_count_kv` is 2 and
+    # key/value lengths are 256.
+    #
+    # The three side groups are the same ones as Qwen3.8-Flash-Next, at this
+    # model's sizes: the k-pool indexer row is `indexer.key_length` 128 times
+    # `indexer_kpool_row` 2 = 256 K, with an unused 256-wide V beside it; the
+    # 30 recurrent blocks hold (conv_kernel-1) * (inner_size + 2*group_count*
+    # state_size) = 24576 f32 conv elems and state_size*inner_size = 524288 f32
+    # state elems each; and the single recurrent PLE layer (block 1) adds
+    # (conv_kernel-1) * ngram_size * hc.count * n_embd = 3*3*4*2048 = 73728 f32
+    # elems. With those, corrected f16 / q8_0 totals at 256k are 7.56 / 4.05 GiB.
+    # The QSA `compress_ratios` select indexer pooling, not a compressed KV
+    # group here; the n-gram PLE table remains lazy weights, not cache.
+    "Qwen4-35B-A3B": ModelKV(
+        full_attn_layers=10,
+        full_attn_kv_heads=2,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=256,
+        value_dim=256,
+        compressed=(
+            CompressedKV("idx (indexer)", 10, 1, 256, 256, ratio=1, per_seq=False),
+            CompressedKV(
+                "recurrent state", 30, 1, 24576, 524288, fixed_rows=1, elem_bpw=32.0
+            ),
+            CompressedKV("ple conv state", 1, 1, 73728, 0, fixed_rows=1, elem_bpw=32.0),
+        ),
+    ),
     "Gemma4-E2B": ModelKV(
         full_attn_layers=7,
         full_attn_kv_heads=1,
