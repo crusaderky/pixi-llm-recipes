@@ -283,6 +283,91 @@ def model_base(setup: ModuleType, fam: dict, model: str) -> str:
     return fam["hf"].format(q=model)
 
 
+def qwen4_table(setup: ModuleType) -> dict:
+    """Strata 0.2.26's Qwen4-35B-A3B family, absent from older releases."""
+    return getattr(setup, "QWEN4_FAMILIES", None) or {}
+
+
+def qwen4_gguf_build(setup: ModuleType, family: str, model: str) -> bool:
+    """Is this build Unsloth's GGUF, read from the shared Hub cache rather than downloaded
+    as a `.strata` file? Qwen4's other builds carry their own engine and files.
+    """
+    infos = getattr(setup, "qwen4_family", None)
+    return (
+        family in qwen4_table(setup)
+        and infos is not None
+        and model in infos.GGUF_BUILDS
+    )
+
+
+def cached_blob(repo: str, revision: str, path: str) -> str | None:
+    """The sha256 in the local Hub cache for one file, without a network request."""
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    link = (
+        Path(HF_HUB_CACHE)
+        / f"models--{repo.replace('/', '--')}"
+        / "snapshots"
+        / revision
+        / path
+    )
+    try:
+        target = (
+            Path(os.readlink(link))
+            if link.is_symlink()
+            else link
+            if link.is_file()
+            else None
+        )
+    except OSError:
+        return None
+    return target.name if target is not None else None
+
+
+def qwen4_gguf_links(
+    setup: ModuleType, model: str, vision: str
+) -> list[tuple[str, str]]:
+    """(Hub URL, name under --gguf-dir) for Unsloth's Qwen4 GGUF build.
+
+    Upstream expects shard 1 and the shared PLE shard 2 beside each other, but shard 2 keeps
+    the default quant's name even for another quant. llama-server's `-hf <repo>:UD-IQ4_XS`
+    caches the same bytes under this quant's folder; point at that blob when it is there so
+    Strata reuses llama.cpp's download instead of making a second one.
+    """
+    infos = setup.qwen4_family
+    files, remote = infos.gguf_files(model), infos.gguf_remote(model)
+    base = f"https://huggingface.co/{infos.GGUF_REPO}/resolve/{infos.GGUF_REVISION}/"
+    roles = ["shard1", "shard2"] + (
+        ["mmproj"] if vision not in ("no", "none", "off") else []
+    )
+    out = []
+    for role in roles:
+        path = remote[role]
+        if role == "shard2":
+            quant = remote["shard1"].rsplit("/", 1)[0]
+            cached = files["shard1"][0].replace("-00001-of-", "-00002-of-")
+            local = f"{quant}/{cached}"
+            if (
+                cached_blob(infos.GGUF_REPO, infos.GGUF_REVISION, local)
+                == files["shard2"][2]
+            ):
+                path = local
+        out.append((base + path, files[role][0]))
+    return out
+
+
+def gguf_links(
+    setup: ModuleType, family: str, model: str, vision: str
+) -> list[tuple[str, str]]:
+    """(URL, link name) of the files setup.py reads from --gguf-dir."""
+    if qwen4_gguf_build(setup, family, model):
+        return qwen4_gguf_links(setup, model, vision)
+    return [
+        (url, url.rsplit("/", 1)[-1])
+        for url in model_files(setup, family, model, vision)
+    ]
+
+
 def model_files(setup: ModuleType, family: str, model: str, vision: str) -> list[str]:
     """The files setup.py downloads for this model: every shard, and the image encoder."""
     fam = family_table(setup)[family]
@@ -343,9 +428,7 @@ def missing_model_files(
     """
     where = gguf_dir_path(setup, family, model)
     missing = []
-    for url in model_files(setup, family, model, vision):
-        match = RESOLVE_URL.match(url)
-        name = (match["path"] if match else url).rsplit("/", 1)[-1]
+    for url, name in gguf_links(setup, family, model, vision):
         if not (where / name).exists():
             missing.append(name)
     return missing
@@ -358,14 +441,14 @@ def gguf_dir(setup: ModuleType, family: str, model: str, vision: str) -> Path:
     where = gguf_dir_path(setup, family, model)
     where.mkdir(parents=True, exist_ok=True)
     print(f"  model files from {HF_HUB_CACHE}", flush=True)
-    for url in model_files(setup, family, model, vision):
+    for url, name in gguf_links(setup, family, model, vision):
         match = RESOLVE_URL.match(url)
         if match is None:
             sys.exit(
                 f"cannot read {url}: setup.py builds its model URLs differently now"
             )
         source = snapshot(setup, match["repo"], match["revision"], match["path"])
-        link = where / Path(match["path"]).name
+        link = where / name
         if link.is_symlink() and os.readlink(link) == str(source):
             continue
         link.unlink(missing_ok=True)
@@ -374,17 +457,21 @@ def gguf_dir(setup: ModuleType, family: str, model: str, vision: str) -> Path:
     return where
 
 
-def native_family(setup: ModuleType, family: str) -> ModuleType | None:
+def native_family(setup: ModuleType, family: str, model: str = "") -> ModuleType | None:
     """The setup.py helper of a family that installs its own .strata files, if any.
 
-    Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air carry their own model/engine tables and a
-    `files_of` that names the build, the shared files and (when images are wanted) the vision
-    shard. Ling also names its optional MTP sidecar.
+    Inkling-2-Mini, Hy4-Flash, Ling-3.2-Air and Qwen4's .strata tiers carry their own
+    model/engine tables and a `files_of` that names the build, the shared files and (when
+    images are wanted) the vision shard. Ling also names its optional MTP sidecar.
+    Qwen4's Unsloth GGUF builds are not native: they come from the shared Hub cache.
     """
+    if qwen4_gguf_build(setup, family, model):
+        return None
     for attr, table in (
         ("inkling_family", "INKLING_FAMILIES"),
         ("hy4_family", "HY4_FAMILIES"),
         ("ling32_family", "LING32_FAMILIES"),
+        ("qwen4_family", "QWEN4_FAMILIES"),
     ):
         if family in getattr(setup, table, {}):
             return getattr(setup, attr, None)
@@ -435,7 +522,7 @@ def missing_native_files(
     ]
 
 
-def missing_shape_engine(setup: ModuleType, family: str) -> str | None:
+def missing_shape_engine(setup: ModuleType, family: str, model: str = "") -> str | None:
     """Why this family's own engine component has to be fetched again.
 
     setup.py fetches a shape engine (Inkling's ``strata-inkling``, a feed model's own
@@ -445,10 +532,12 @@ def missing_shape_engine(setup: ModuleType, family: str) -> str | None:
     """
     from strata_control import engine_component, shape_engine
 
-    infos = native_family(setup, family)
+    infos = native_family(setup, family, model)
     shape = (
         infos.SHAPE if infos is not None else family_table(setup)[family].get("shape")
     )
+    if family in qwen4_table(setup):
+        shape = getattr(getattr(setup, "qwen4_family", None), "SHAPE", shape)
     if not shape:
         return None
     components = engine_component.components_dir()
@@ -657,7 +746,7 @@ def main() -> int:
     inkling = family in getattr(setup, "INKLING_FAMILIES", {})
     hy4 = family in getattr(setup, "HY4_FAMILIES", {})
     ling = family in getattr(setup, "LING32_FAMILIES", {})
-    native = native_family(setup, family) is not None
+    native = native_family(setup, family, model) is not None
     tag = (fam["tag"] + model).lower()
     # setup.py writes its run configs in home(), which is ROOT outside Control mode.
     # Since 0.2.16 ROOT is the packaged terminal/ folder, not the app tree's top level.
@@ -735,7 +824,7 @@ def main() -> int:
             # symlinks dangling; a deleted .strata build breaks the native path the same way.
             reason = f"its model files are gone: {', '.join(lost)}"
         else:
-            reason = missing_shape_engine(setup, family)
+            reason = missing_shape_engine(setup, family, model)
 
     if reason:
         print(f"  preparing the model: {reason}", flush=True)

@@ -11,8 +11,12 @@ had before the last edit is still the one that gets measured.
 
     pixi run llama-benchy-strata
     pixi run llama-benchy-strata -- --pp 4096 8192 --runs 5
+    pixi run llama-benchy-strata -- --depth 235929        # 90% of a 256K window
 
-Anything after ``--`` goes to llama-benchy itself.
+Anything after ``--`` goes to llama-benchy itself. A nonzero ``--depth`` measures decoding
+with a pre-filled context: llama-benchy loads that context first, then measures a request
+against it. ``--no-cache`` is dropped in that case, since it would send
+``cache_prompt=false`` and defeat the point.
 """
 
 from __future__ import annotations
@@ -25,6 +29,23 @@ import urllib.request
 
 from llama_benchy_book import seed_book_cache
 from strata_common import flag_value, installed_ports, resolve_port, strata_args
+
+#: Qwen4 has its own tokenizer, in a subfolder of the model repo. llama-benchy accepts a
+#: local tokenizer.json path, so hand it the pinned file from the shared Hub cache.
+QWEN4_TOKENIZER_REPO = "Qwen/Qwen4-35B-A3B"
+QWEN4_TOKENIZER_REVISION = "849378c8db0d4537b7c6731738147378729d8920"
+QWEN4_TOKENIZER_FILE = "tokenizer-compat/tokenizer.json"
+
+
+def qwen4_tokenizer() -> str:
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(
+        repo_id=QWEN4_TOKENIZER_REPO,
+        revision=QWEN4_TOKENIZER_REVISION,
+        filename=QWEN4_TOKENIZER_FILE,
+    )
+
 
 #: what this project asks llama-benchy for: no prefix cache to hit, 7 runs, 128 generated
 #: tokens. Everything else is llama-benchy's own default. The tokenizer is added per model.
@@ -45,16 +66,18 @@ DEFAULT_TOKENIZER = "Qwen/Qwen3.8-Flash-Next"
 TOKENIZERS = (
     ("hy4-flash", "tencent/Hy4-flash"),
     ("inkling-2-mini", "thinkingmachines/Inkling-2-Mini"),
+    ("qwen4-35b-a3b", qwen4_tokenizer),
 )
 
 
 def tokenizer_for(model_id: str) -> str:
     """The local tokenizer matching the model the live server says it serves."""
     name = model_id.casefold()
-    return next(
+    tokenizer = next(
         (tokenizer for marker, tokenizer in TOKENIZERS if marker in name),
         DEFAULT_TOKENIZER,
     )
+    return tokenizer() if callable(tokenizer) else tokenizer
 
 
 def models_at(base: str) -> list[dict]:
@@ -153,8 +176,22 @@ def main() -> int:
     if api_key:
         argv += ["--api-key", api_key]
     argv += extra
+    depths: list[int] = []
+    for i, value in enumerate(extra):
+        if value != "--depth":
+            continue
+        for word in extra[i + 1 :]:
+            if word.startswith("-"):
+                break
+            if word.isdigit():
+                depths.append(int(word))
+    if depths and any(depth > 0 for depth in depths):
+        # A prefix cache is only useful if requests are allowed to populate it.
+        argv = [a for a in argv if a != "--no-cache"]
+        if "--enable-prefix-caching" not in argv:
+            argv.append("--enable-prefix-caching")
     print(f"llama-benchy corpus: {seed_book_cache()}", flush=True)
-    argv = ["python", "-m", "llama_benchy", *argv]
+    argv = [sys.executable, "-m", "llama_benchy", *argv]
     print(" ".join(argv))
     return subprocess.run(argv, check=False).returncode
 

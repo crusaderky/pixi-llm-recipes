@@ -462,8 +462,8 @@ def family_table(setup: ModuleType) -> dict:
     """Every family setup.py can prepare, as one `{name: entry}` table.
 
     The pack families share one engine; `OWN_PATH_FAMILIES` (Qwen3.6), `HY4_FAMILIES`,
-    `INKLING_FAMILIES` and `LING32_FAMILIES` bring their own files and engines.
-    `PREVIEW_FAMILIES` is upstream's older name for the first of those.
+    `INKLING_FAMILIES`, `LING32_FAMILIES` and `QWEN4_FAMILIES` bring their own files and
+    engines. `PREVIEW_FAMILIES` is upstream's older name for the first of those.
     """
     return {
         **setup.FAMILIES,
@@ -472,6 +472,7 @@ def family_table(setup: ModuleType) -> dict:
         **(getattr(setup, "HY4_FAMILIES", None) or {}),
         **(getattr(setup, "INKLING_FAMILIES", None) or {}),
         **(getattr(setup, "LING32_FAMILIES", None) or {}),
+        **(getattr(setup, "QWEN4_FAMILIES", None) or {}),
     }
 
 

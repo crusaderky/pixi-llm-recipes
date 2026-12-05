@@ -100,16 +100,18 @@ Anthropic- and Responses-compatible APIs. Strata is configured by profiles in
 llama-server (9931).
 
 ```bash
-pixi install -e strata         # (optional) solve the environment and compile the engine
-pixi r strata-install QFN      # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
-pixi r strata-install Inkling  # (optional) prepare Inkling-2-Mini
-pixi r strata-install Hy4      # (optional) prepare Hy4-Flash
-pixi r start-strata QFN        # Start server for Qwen3.8-Flash-Next
-pixi r start-strata Inkling    # Start server for Inkling-2-Mini
-pixi r start-strata Hy4        # Start server for Hy4-Flash
-pixi r restart-strata QFN      # Restart a named model
-pixi r stop-strata             # Stops whichever profile is running
-pixi r strata-help QFN         # everything you can put in that profile
+pixi install -e strata           # (optional) solve the environment and compile the engine
+pixi r strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
+pixi r strata-install Inkling    # (optional) prepare Inkling-2-Mini
+pixi r strata-install Hy4        # (optional) prepare Hy4-Flash
+pixi r strata-install Qwen4-35B  # (optional) prepare Qwen4-35B-A3B
+pixi r start-strata QFN          # Start server for Qwen3.8-Flash-Next
+pixi r start-strata Inkling      # Start server for Inkling-2-Mini
+pixi r start-strata Hy4          # Start server for Hy4-Flash
+pixi r start-strata Qwen4-35B    # Start server for Qwen4-35B-A3B
+pixi r restart-strata QFN        # Restart a named model
+pixi r stop-strata               # Stops whichever profile is running
+pixi r strata-help QFN           # Everything you can put in that profile
 ```
 
 GGUFs are downloaded into the Hugging Face cache (`~/.cache/huggingface/hub`),
@@ -138,9 +140,10 @@ They are served on demand after starting the router `pixi r start-llamacpp`.
 
 | Engine    | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,659 tok/s         | 52 tok/s           | ✅     |
+| Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,700 tok/s         | 61 tok/s           | ✅     |
 | Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
 | Strata    | Hy4-Flash          | ~3.2 | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
+| Strata    | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 21.2 GiB<sup>3</sup> | 3,880 tok/s         | 230 tok/s          | ✅     |
 | llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
 | llama.cpp | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 21.1 GiB<sup>3</sup> | 1,074 tok/s         | 90 tok/s           | ✅     |
 | llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |

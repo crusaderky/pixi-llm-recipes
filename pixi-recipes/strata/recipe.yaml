@@ -1,6 +1,6 @@
 context:
   # Strata release to package (the git tag is v${version}).
-  version: "0.2.25"
+  version: "0.2.26"
 
   # The llama.cpp commit Strata's own setup.py pins (LLAMA_CPP_COMMIT) and builds its
   # engine against. It is a second git source here because the runtime tools
@@ -81,6 +81,7 @@ requirements:
     - ninja
     - pillow
     - psutil
+    - zstandard
     # requirements-monitor.txt: the Terminal's screens (setup.py's runtime_packages() adds it
     # to the check the wrapper makes instead of installing it)
     - textual
