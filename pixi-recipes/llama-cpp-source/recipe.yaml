@@ -181,7 +181,7 @@ requirements:
         - shaderc
   host:
     - libcurl
-    - openssl
+    - openssl <4
     - if: backend == "cuda"
       then:
         - cuda-version =13.5

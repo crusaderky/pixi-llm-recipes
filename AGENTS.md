@@ -116,6 +116,12 @@ newer `bNNNN`, stable `vX.Y.Z` → newer stable, preview → exact stable when i
 | `vulkan` | `-DGGML_VULKAN=ON`                               | `shaderc`                         |
 | `rocm`   | `-DGGML_HIP=ON`                                  | **system** ROCm                   |
 
+`LLAMA_OPENSSL` defaults to `ON` upstream, so `libllama-common` / `libllama-server-impl`
+link libssl directly and the recipe lists `openssl <4` in `host`. The bound is required:
+host deps export their run_exports as run requirements, and openssl 4's
+(`>=4.1.1,<5.0a0`) is unsatisfiable next to the `python =3.14` every `llamacpp-*` env
+carries for the perplexity sweeper (CPython 3.14 needs `>=3.5.9,<4.0a0`).
+
 `build.sh` installs executables and shared libs into `${PREFIX}/opt/llama` (so `dlopen`
 finds backend DLLs), sets `RPATH=$ORIGIN`, enables `GGML_BACKEND_DL`,
 `GGML_CPU_ALL_VARIANTS`, `GGML_RPC`, disables tests/examples, symlinks `llama-*` and
@@ -126,9 +132,14 @@ finds backend DLLs), sets `RPATH=$ORIGIN`, enables `GGML_BACKEND_DL`,
 `gfx1150`).
 
 ccache needs `CCACHE_DIR` / `CCACHE_MAXSIZE` passed from `recipe.yaml` (rattler-build
-redirects `HOME`); `build.sh` sets `CCACHE_BASEDIR`, `hash_dir=false`,
-`compiler_check=content` and the conda sloppiness set so objects survive moving build
-trees. Patches: `0003-cmake-suppress-unused-parameter-warnings.patch` (conda CUDA headers
+redirects `HOME`); `build.sh` sets `CCACHE_BASEDIR`, `hash_dir=false` and
+`compiler_check=content` so objects survive moving build trees. Sloppiness stays at
+`time_macros,pch_defines,locale`: the host prefix is passed as `-isystem` and
+`CCACHE_BASEDIR` rewrites its path, so `system_headers` (or the mtime/ctime flags) would
+make every `${PREFIX}/include` header — openssl, CUDA, vulkan — look immutable and reuse
+objects compiled against a different version of them (`llama-server` then died on an
+undefined `OPENSSL_sk_set_cmp_thunks`). Purge the cache with `ccache -C` after touching
+that line. Patches: `0003-cmake-suppress-unused-parameter-warnings.patch` (conda CUDA headers
 are included with `-I`) and `0004-ui-asset-validation.patch` (the HF UI now ships hashed
 SvelteKit chunks; validate by file type).
 

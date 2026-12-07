@@ -18,13 +18,28 @@ set -euo pipefail
 #   hash_dir=off   don't hash the (moving) CWD into the result
 #   compilercheck  hash the compiler's *contents*, not its path+mtime, since it
 #                  lives in a per-build ${BUILD_PREFIX}
-#   sloppiness     the conda-recipe set: freshly extracted headers under
-#                  ${PREFIX}/include always look "too new" to cache, and the
-#                  build embeds no meaningful __DATE__/__TIME__
+#   sloppiness     only what cannot change the object: the build embeds no
+#                  meaningful __DATE__/__TIME__ (time_macros), and PCH/locale do
+#                  not affect codegen here. Deliberately *not* system_headers or
+#                  include_file_mtime/include_file_ctime: the conda host prefix is
+#                  passed as -isystem and CCACHE_BASEDIR rewrites its path to a
+#                  tree-independent one, so with system_headers every
+#                  ${PREFIX}/include header -- openssl, CUDA, vulkan -- is treated
+#                  as immutable. A rebuild that resolves a *different* openssl
+#                  version then reuses objects compiled against the old headers:
+#                  the openssl-4 build's libllama-common objects got linked into an
+#                  openssl-3 build and llama-server died on the undefined symbol
+#                  OPENSSL_sk_set_cmp_thunks. The mtime/ctime sloppiness is the same
+#                  hazard in direct mode, where a manifest is trusted without
+#                  re-preprocessing. Dropping all three only costs direct-mode hits
+#                  on the first build after a prefix is re-extracted: ccache falls
+#                  back to preprocessor mode, sees identical content and still hits.
+#                  Purge the cache (ccache -C) after changing this line, since
+#                  entries stored under the old settings stay wrong.
 export CCACHE_BASEDIR="$(dirname "${SRC_DIR}")"
 export CCACHE_NOHASHDIR=1
 export CCACHE_COMPILERCHECK=content
-export CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,system_headers,pch_defines,locale
+export CCACHE_SLOPPINESS=time_macros,pch_defines,locale
 # Per-build statistics, without zeroing the shared cache's cumulative counters
 # (several backends may be building at once). Lands in the throwaway work dir.
 export CCACHE_STATSLOG="${SRC_DIR}/ccache-stats.log"
