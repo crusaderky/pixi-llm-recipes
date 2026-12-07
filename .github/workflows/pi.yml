@@ -65,7 +65,7 @@ jobs:
             hf-hub-${{ matrix.os }}-
 
       - name: Start server
-        run: pixi r -e llamacpp-binary-cpu start-llamacpp
+        run: pixi r -e llamacpp-binary-cpu llamacpp-start
 
       - name: pi-unsafe Hello world
         # `-nt` (no tools) because this model is bad at tool calling; prevent it from
@@ -143,7 +143,7 @@ jobs:
           grep hello123 out.txt
 
       - name: Stop server
-        run: pixi r stop-llamacpp
+        run: pixi r llamacpp-stop
 
       - name: Dump server log
         if: always()

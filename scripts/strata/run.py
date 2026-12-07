@@ -56,10 +56,10 @@ The data -- the pack, the MTP layer, the preparation records -- lives under
 folders are redirected under the prefix: settings (``XDG_CONFIG_HOME``), engine
 components (``XDG_DATA_HOME``) and runtime records (``XDG_STATE_HOME``).
 
-    python scripts/strata-run.py               # prepare if needed, then start the profile
-    python scripts/strata-run.py --no-start    # prepare only, do not start
-    python scripts/strata-run.py --print port         # the port strata.ini says, nothing else
-    pixi run start-strata QFN -- --calibrate   # anything unknown is forwarded to setup.py
+    python scripts/strata/run.py               # prepare if needed, then start the profile
+    python scripts/strata/run.py --no-start    # prepare only, do not start
+    python scripts/strata/run.py --print port         # the port strata.ini says, nothing else
+    pixi run strata-start QFN -- --calibrate   # anything unknown is forwarded to setup.py
     pixi run strata-install -- --keep-mtp-inputs
 
 setup.py's start path hands its run config's engine arguments to the engine verbatim, so a
@@ -87,7 +87,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from strata_common import (
+from common import (
     INSTALL_FLAGS,
     PRINT_RESOLVERS,
     WRAPPER_FLAGS,
@@ -684,7 +684,7 @@ def trim_mtp_inputs(setup: ModuleType, data: Path) -> None:
 def main() -> int:
     cli = [a for a in sys.argv[1:] if a != "--"]
 
-    # start-strata.sh asks this instead of carrying settings of its own, so a health check
+    # start.sh asks this instead of carrying settings of its own, so a health check
     # polls the port strata.ini is about to listen on
     if "--print" in cli:
         i = cli.index("--print")
@@ -713,7 +713,7 @@ def main() -> int:
     if not prefix:
         sys.exit(
             "CONDA_PREFIX is not set: run this through the pixi tasks "
-            "(pixi run start-strata / strata-install)"
+            "(pixi run strata-start / strata-install)"
         )
     prefix = Path(prefix)
     redirect_writes(prefix)
@@ -894,7 +894,7 @@ def main() -> int:
     # to make one newest: installing another model can never change which one starts.
     installed_configs = setup.installed_configs
     setup.installed_configs = lambda: [config]
-    # Let the server replace this process: the pid start-strata.sh records is then the
+    # Let the server replace this process: the pid start.sh records is then the
     # server's own, and SIGTERM lands in the code that answers the engine with QUIT --
     # the same reason upstream sets this for docker stop.
     os.environ["STRATA_EXECV"] = "1"

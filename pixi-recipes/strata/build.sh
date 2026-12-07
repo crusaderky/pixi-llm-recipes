@@ -8,7 +8,7 @@ set -euo pipefail
 # model. It is deliberately the same build the project's own Dockerfile runs.
 #
 # What is not done here: the model. The GGUF shards come from the Hugging Face cache and
-# the MTP draft layer from the Qwen checkpoint at the first start (scripts/strata-run.py).
+# the MTP draft layer from the Qwen checkpoint at the first start (scripts/strata/run.py).
 #
 # CUDA_ARCHITECTURES (recipe.yaml) is the GPU list to embed; no GPU is needed at build time.
 

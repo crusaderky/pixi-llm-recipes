@@ -118,7 +118,7 @@ jobs:
         run: pixi r -e llamacpp-${{ matrix.backend }} llama-hello
 
       - name: Start server
-        run: pixi r -e llamacpp-${{ matrix.backend }} start-llamacpp
+        run: pixi r -e llamacpp-${{ matrix.backend }} llamacpp-start
 
       - name: pi Hello world
         # `-nt` (no tools) because this model is bad at tool calling; prevent it from
@@ -127,13 +127,13 @@ jobs:
         run: pixi r pi-unsafe -- --model LFM2.5-230M -nt -p 'Hello world'
 
       - name: Restart server
-        run: pixi r -e llamacpp-${{ matrix.backend }} restart-llamacpp
+        run: pixi r -e llamacpp-${{ matrix.backend }} llamacpp-restart
 
       - name: llama-benchy
         run: pixi r llama-benchy --model LFM2.5-230M --runs 1
 
       - name: Stop server
-        run: pixi r stop-llamacpp
+        run: pixi r llamacpp-stop
 
       - name: Dump server log
         if: always()

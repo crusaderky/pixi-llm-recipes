@@ -28,16 +28,15 @@ sample-data/
   wiki*.raw                  # perplexity/KLD corpora; describe-me.jpg = multimodal smoke test
   context-bench/             # books, answer keys, runner, report aggregator
 scripts/
-  start-llamacpp.sh stop-llamacpp.sh
-  start-strata.sh stop-strata.sh strata-install.sh strata-run.py strata-help.py
-  strata_common.py llama-benchy-strata.py
-  start-maya.sh stop-maya.sh restart-maya.sh install-maya.sh maya-run.py maya-help.py
-  maya_common.py llama-benchy-maya.py
+  llamacpp/                # start.sh stop.sh
+  strata/                  # start.sh stop.sh restart.sh install.sh help.py run.py
+                           # common.py bench.py inject-model.sh
+  maya/                    # start.sh stop.sh restart.sh install.sh help.py run.py
+                           # common.py bench.py inject-model.sh
   bwrap-pi.sh pi-unsafe.sh run-herdr.sh
   opendesign-bwrap.sh opendesign-unsafe.sh opendesign-help.sh
   smoke-opendesign.sh smoke-opendesign-sandbox.sh
-  inject-pi-extensions.sh inject-strata-model.sh inject-maya-model.sh
-  inject-herdr-file-viewer.sh
+  inject-pi-extensions.sh inject-herdr-file-viewer.sh
   install-bin.sh uninstall-bin.sh install-{apparmor,clipboard,file-viewer-renderers,
     git,memlock,oomd}.sh
   git-guards/                # git/gh PATH wrappers + hook farm
@@ -55,30 +54,30 @@ pixi-recipes/
 
 ## Features & Environments (`pixi.toml`)
 
-| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                                             |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `start-llamacpp`, `perplexity`                                                                                                                |
-| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llama-cpp` to one recipe + backend flag                                           | —                                                                                                                                                                                                                 |
-| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                                 |
-| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                                            |
-| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                                 |
-| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                                           |
-| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                                 |
-| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                                       |
-| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                                              |
-| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `start-strata`, `stop-strata`, `restart-strata`, `strata-install`                                                                                                                                                 |
-| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `start-maya`, `stop-maya`, `restart-maya`, `install-maya`, `maya-help`                                                                                                                                            |
-| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `strata-help`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llama-cpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
-| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                                      |
+| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                              |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `llamacpp-start`, `perplexity`                                                                                                 |
+| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llama-cpp` to one recipe + backend flag                                           | —                                                                                                                                                                                                  |
+| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                  |
+| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                             |
+| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                  |
+| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                            |
+| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                  |
+| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                        |
+| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                               |
+| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `strata-start`, `strata-stop`, `strata-restart`, `strata-install`, `strata-help`                                                                                                                   |
+| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `maya-start`, `maya-stop`, `maya-restart`, `maya-install`, `maya-help`                                                                                                                             |
+| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llama-cpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
+| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                       |
 
 Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `agents` = `pi` +
 `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone
 `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint`, `strata` and
-`maya` are their features alone (`no-default-feature`). `strata-help`, `llama-benchy-strata`
-and `llama-benchy-maya` live in `pytools` so they do not trigger an engine compile.
+`maya` are their features alone (`no-default-feature`). `llama-benchy-strata` and
+`llama-benchy-maya` live in `pytools` so they do not trigger an engine compile.
 
 Ports: llama-server 9931, Strata 8082 (from `strata.ini`), Maya 8086 (from `maya.ini`). Root tasks present
-everywhere: `stop-llamacpp`, `restart-llamacpp`. Linux target tasks: `install-apparmor`, `install-bin`,
+everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux target tasks: `install-apparmor`, `install-bin`,
 `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`,
 `install-oomd`, `install` (all seven), `uninstall`.
 
@@ -197,17 +196,17 @@ llama-server's. Whether it can run alongside llama-server is a VRAM question, no
 one.
 
 The tasks take one profile argument: a section of `strata.ini` or one of its aliases, matched
-case-insensitively. `start-strata` and `restart-strata` require it; `stop-strata` needs no
+case-insensitively. `strata-start` and `strata-restart` require it; `strata-stop` needs no
 argument. Several profiles share the one `strata` env.
 
 ```bash
 pixi install -e strata          # solves + compiles the engine (~8 min on 32 cores, once)
-pixi run start-strata QFN       # first start of a profile packs the model (~2 min), then serves
+pixi run strata-start QFN       # first start of a profile packs the model (~2 min), then serves
 pixi run strata-install QFN     # prepare only that profile, no server
-pixi run start-strata Inkling
+pixi run strata-start Inkling
 pixi run strata-install Inkling
-pixi run restart-strata qfn     # case-insensitive profile/alias
-pixi run stop-strata            # SIGTERM, then SIGKILL
+pixi run strata-restart qfn     # case-insensitive profile/alias
+pixi run strata-stop            # SIGTERM, then SIGKILL
 pixi r strata-help QFN          # every setup.py parameter + that profile's value
 ```
 
@@ -215,16 +214,16 @@ pixi r strata-help QFN          # every setup.py parameter + that profile's valu
 
 Each `[section]` is a model profile with `aliases = [QFN, ...]`; names and aliases match
 case-insensitively. The first section is the default only for scripts that allow no argument
-(`strata-install`, `strata-help`, the Pi launcher); `start-strata` and `restart-strata` refuse
+(`strata-install`, `strata-help`, the Pi launcher); `strata-start` and `strata-restart` refuse
 to fall back to it. `STRATA_PROFILE` names a profile too (the tasks export it from their
 positional argument). Every other key is a Strata `setup.py` argument;
-`scripts/strata-run.py` has no defaults for them and refuses to run without the file.
+`scripts/strata/run.py` has no defaults for them and refuses to run without the file.
 Precedence: command line after `--`, then `STRATA_*` env vars (`STRATA_FAMILY`,
 `STRATA_MODEL`, `STRATA_VISION`, `STRATA_CONTEXT`, `STRATA_VRAM_RESERVE_MIB`, `STRATA_PORT`,
 `STRATA_DATA`, `STRATA_KEEP_MTP_INPUTS`), then the profile. `key = value`, dashes or
 underscores, leading `--` optional; empty value is a flag, `off`/`no`/`false` drops one.
 `STRATA_INI` selects another file. `port`, `--port` and `STRATA_PORT` drive both the server
-and `start-strata.sh`'s health check (the script asks `strata-run.py --print port`).
+and `scripts/strata/start.sh`'s health check (the script asks `run.py --print port`).
 
 `family` and `model` are read live from setup.py's `FAMILIES`/`MODELS`; a `MODELS` entry
 may pin its own Hub `revision` and the `quant` its files actually carry. `OWN_PATH_FAMILIES`
@@ -298,7 +297,7 @@ tokens), from the engine's `timings` in the API answer.
 | last prepared signature of each model                            | `~/.cache/strata-data/prepared/<tag>.json`                               |
 | server output                                                    | `strata.log` in the invoking directory                                   |
 
-`strata-run.py` redirects `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` under the
+`scripts/strata/run.py` redirects `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` under the
 prefix; older runs may have left component/state files in `~/.local/share/strata` and
 `~/.local/state/strata`. A family whose shape engine is missing from the prefixed component
 folder is re-prepared on the next start.
@@ -314,18 +313,18 @@ confirm from `strata.log` (`prompt kernels: … on the fused kernels`), not the 
 Everything in `ENGINE_SOURCES` (`CMakeLists.txt`, `cmake`, `src`, `include`,
 `third_party/ggml`, `third_party/strata-ggml`; plus `terminal/tools/vision` and
 `engine/third_party/stb` for `VISION_SOURCES`) must be installed byte for byte, or setup.py
-recomputes a stale hash and asks to compile with sudo. `strata-run.py` replaces
+recomputes a stale hash and asks to compile with sudo. `scripts/strata/run.py` replaces
 `install_build_tools` with a clear error. `strata_control/` is never compiled but imported
 at module level by both setup.py and the server, so it must be installed too.
 `cuda_architectures` defaults to `86`; override with `STRATA_CUDA_ARCHITECTURES`.
 
-`strata-run.py` loads setup.py as a module and replaces: dependency installation
+`scripts/strata/run.py` loads setup.py as a module and replaces: dependency installation
 (CUDA libs come from conda, `${PREFIX}/lib` in `BUILD.json`), model download (Hub cache
 
 - symlink folder instead of a second copy), and engine compilation. The MTP layer is
   fetched as byte ranges from the BF16 checkpoint into `~/.cache/strata-data/mtp`;
   only `rt/` is loaded, and the ~5 GB tensors plus intermediate GGUF are deleted after the
-  build unless `--keep-mtp-inputs`. DFlash2 is fetched by `strata-run.py` itself; GGUF-published
+  build unless `--keep-mtp-inputs`. DFlash2 is fetched by `scripts/strata/run.py` itself; GGUF-published
   MTP heads are llama.cpp sidecars, not Strata's `rt/` format.
 
 Three settings are applied directly to the run config: `context` (`--max-context`),
@@ -361,10 +360,10 @@ CUDA _runtime_ only (`cuda-cudart`, `libcublas`, `libcurand`), no `cuda-nvcc`, n
 `gxx_linux-64`, no `cmake`/`ninja`. CUDA is the only backend packaged; the recipe skips
 aarch64.
 
-That single decision cascades, and these are the load-bearing bits of `scripts/maya-run.py`:
+That single decision cascades, and these are the load-bearing bits of `scripts/maya/run.py`:
 
 - **Preparation is in-process, with three steps replaced.** Upstream's `maya.py --setup`
-  refuses to run without nvcc and g++, so `install-maya` imports the installed `maya.py` as a
+  refuses to run without nvcc and g++, so `maya-install` imports the installed `maya.py` as a
   module and swaps exactly what the package already did: `check_pc` (the GPU questions stay;
   the toolkit/compiler ones cannot be answered and are not asked),
   `tools_step` (no pip install — the env pins the packages — and the vendored llama.cpp
@@ -388,7 +387,7 @@ That single decision cascades, and these are the load-bearing bits of `scripts/m
   under the names the manifest expects, into `$PREFIX/opt/maya/models/<size>/`, then hands
   Maya's setup `--model-dir`. That folder is in the environment because nothing in it is a
   download: the bytes stay in `~/.cache` and the pack Maya writes beside the links is derived
-  data, regenerated by `install-maya` after a `pixi clean` with no network. `MAYA_MODELS_DIR`
+  data, regenerated by `maya-install` after a `pixi clean` with no network. `MAYA_MODELS_DIR`
   moves it; Maya's own default (`<app tree>/Maya-data/models`) is the same place. Other
   families keep Maya's own downloader, pointed at that folder with `--models-dir`.
 - **Prepare vs start.** A profile whose run config exists and whose settings did not move is
@@ -405,11 +404,11 @@ That single decision cascades, and these are the load-bearing bits of `scripts/m
   rewrites those from what it works out (its Hy4 keep list is `--tp`, `--main-gpu`,
   `--cpu-threads`, `--profile`, `--draft`, `--draft-floor`, plus `--chunk`, `--reserve-gb`,
   `--vram-experts` in the standard layout — never `--kv`), so a value written there by hand is
-  lost at the next prepare. `maya-run.py` writes them in after every prepare, from the profile
+  lost at the next prepare. `scripts/maya/run.py` writes them in after every prepare, from the profile
   (`kv = q8`), which is why `CONFIG_FLAGS` are in the prepare signature even though maya.py
   never sees them: dropping one from `maya.ini` has to drop it from the config too.
 - **No browser.** `maya.py` appends `--open` to its `serve/server.py` command whenever it finds
-  a display, and a start from a task is a background service. `maya-run.py` drops `DISPLAY` and
+  a display, and a start from a task is a background service. `scripts/maya/run.py` drops `DISPLAY` and
   `WAYLAND_DISPLAY` from the environment the start inherits, so nothing opens a tab; the
   dashboard is served either way (`"web_ui": false` would take the page away as well).
 
@@ -417,8 +416,8 @@ That single decision cascades, and these are the load-bearing bits of `scripts/m
 
 Sections are profiles; `aliases` are names; selection and precedence are Strata's
 (precedence: command line after `--`, then `MAYA_*` env, then the profile; `MAYA_PROFILE`
-selects, `MAYA_INI` relocates the file). `start-maya`/`restart-maya` require a profile,
-`install-maya`/`maya-help` and the Pi launcher fall back to the first section. Keys are
+selects, `MAYA_INI` relocates the file). `maya-start`/`maya-restart` require a profile,
+`maya-install`/`maya-help` and the Pi launcher fall back to the first section. Keys are
 `maya.py` flags (`model`, `context`, `port`, `gpus`, `drafting`, `vram-reserve-mib`,
 `no-vision`, ...) — plus `kv`, `kv-streaming` and `kv-resident`, which are the engine's own
 options and go into the run config's `args` instead (`CONFIG_FLAGS`); one-shot commands
@@ -491,7 +490,7 @@ under the same blobs. Pointing `model =` at a path under `$PREFIX/opt/maya/model
 would pin llama.cpp to Maya's revision — that is the trade, not a save: both name the same
 files.
 
-Both Pi launchers run `inject-maya-model.sh` beside the Strata injector: every profile
+Both Pi launchers run `scripts/maya/inject-model.sh` beside the Strata injector: every profile
 becomes a model of the `maya` provider (`openai-completions`, reasoning on, images only when
 the profile does not set `no-vision`), with the id from the installed run config's
 `model_name` (or the family's default id before it is prepared). `llama-benchy-maya` reads the
@@ -511,7 +510,7 @@ expert tier matters.
 - **The pack records absolute paths.** It lives inside the model folder
   (`models/<size>/maya-hy4/`), which is why the model folder is part of the prepared
   signature: move the environment and the pack is stale, not silently wrong. Rebuilding it is
-  `install-maya` (links from the cache, no download, one pack pass).
+  `maya-install` (links from the cache, no download, one pack pass).
 - The Hub's `Maya-S/` folder holds **both** shards of this GGUF (`…-00001-of-00002.gguf` and
   `…-00002-of-00002.gguf`, the n-gram table); `tools/hy4/download.json` names the `Maya-XS/`
   copy of shard 2 because it is the one file every size shares. Same bytes, one blob — which is
@@ -588,7 +587,7 @@ Load-bearing choices:
   credential at all (`PI_GIT_GUARD=blocked`, empty `GH_CONFIG_DIR`, tokens unset): absence
   of a token is the enforcement, the env layers are UX. `OD_BIND_HOST=127.0.0.1` always;
   `--host` is refused, `--port` is consumed (default 7456). No CUDA devices or host
-  caches. The launcher runs `inject-pi-extensions.sh` but not `inject-strata-model.sh`
+  caches. The launcher runs `inject-pi-extensions.sh` but not `scripts/strata/inject-model.sh`
   (Python), so Strata's provider entry is the normal Pi launcher's job.
 - Not validated end-to-end yet: a real design turn with the packaged extension set. The
   smoke test only asserts `/api/agents` reports Pi available via `pi --list-models`.
@@ -633,7 +632,7 @@ plus server-side rulesets; use `pi --no-git` to remove credentials entirely.
 Pi-specific behavior: mounts `$CONDA_PREFIX/home/.pi` as `~/.pi`, binds host
 `~/.pi/agent/{auth,trust,settings,models,caveman}.json` and `sessions/`, and gives
 `~/.pi/agent/intercom` a fresh tmpfs. `inject-pi-extensions.sh` and
-`inject-strata-model.sh` run on the host before bwrap; the latter adds every `strata.ini`
+`scripts/strata/inject-model.sh` run on the host before bwrap; the latter adds every `strata.ini`
 profile (QFN, Inkling, Hy4) as a model of the `strata` provider and appends missing ones to
 an existing provider. A git worktree workspace binds the main repo's common `.git`
 read-write. On exit, `skills`, `AGENTS.md` and
@@ -798,26 +797,26 @@ pixi install -e llamacpp-source-cuda
 pixi install -e agents
 
 # Serving
-pixi run -e llamacpp-source-cuda start-llamacpp                  # logs to llama-server.log
-pixi run -e llamacpp-source-cuda start-llamacpp --host-ram 16G   # simulate a 16 GiB host
-pixi run -e llamacpp-source-cuda stop-llamacpp
-pixi run -e llamacpp-source-cuda restart-llamacpp
+pixi run -e llamacpp-source-cuda llamacpp-start                  # logs to llama-server.log
+pixi run -e llamacpp-source-cuda llamacpp-start --host-ram 16G   # simulate a 16 GiB host
+pixi run -e llamacpp-source-cuda llamacpp-stop
+pixi run -e llamacpp-source-cuda llamacpp-restart
 pixi run -e llamacpp-source-cuda llama-list-devices
 pixi run -e llamacpp-source-cuda llama-hello
 
 # Strata
 pixi install -e strata
-pixi run start-strata
+pixi run strata-start
 pixi run strata-install
-pixi run stop-strata
+pixi run strata-stop
 pixi r strata-help
 
 # Maya (one engine per model family, compiled on the first start)
 pixi install -e maya
-pixi r install-maya Hy4                  # fetch the files, compile maya-hy4, write the config
-pixi r start-maya Hy4                    # serve on :8086 (also prepares on a first start)
-pixi r restart-maya Hy4
-pixi r stop-maya
+pixi r maya-install Hy4                  # fetch the files, compile maya-hy4, write the config
+pixi r maya-start Hy4                    # serve on :8086 (also prepares on a first start)
+pixi r maya-restart Hy4
+pixi r maya-stop
 pixi r maya-help Hy4
 pixi run llama-benchy-maya
 

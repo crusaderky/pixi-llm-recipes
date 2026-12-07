@@ -16,7 +16,7 @@ import os
 import subprocess
 import sys
 
-from maya_common import (
+from common import (
     COMMAND_FLAGS,
     CONFIG_FLAGS,
     ENV_FLAGS,
@@ -66,7 +66,7 @@ def main() -> int:
         "  profile: task argument > "
         + PROFILE_ENV
         + " > the first section of maya.ini\n"
-        "  names and aliases match case-insensitively; start-maya/restart-maya require one,\n"
+        "  names and aliases match case-insensitively; maya-start/maya-restart require one,\n"
         "  the other scripts may fall back to the first section\n"
         "  key precedence: command line > "
         + ", ".join(sorted(ENV_FLAGS))
@@ -86,7 +86,7 @@ def main() -> int:
         "  refused here (one-shot commands, give them after `--`): "
         + ", ".join(sorted(COMMAND_FLAGS))
     )
-    print("  set by scripts/maya-run.py itself: " + ", ".join(sorted(WRAPPER_SET)))
+    print("  set by scripts/maya/run.py itself: " + ", ".join(sorted(WRAPPER_SET)))
     print(
         "  this wrapper's own: " + ", ".join(sorted(WRAPPER_FLAGS | {"--print <key>"}))
     )

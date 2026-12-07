@@ -23,7 +23,7 @@ checked against each other by the build itself.
 
 Nothing else is ours to change: the file lists, revisions, sizes and sha256 of every model come
 from the tagged checkout (`tools/hy4/download.json`, `tools/ds4/download.json`,
-`tools/mm3/download.json`, `tools/ik2/download.json`), which `scripts/maya-run.py` reads out of
+`tools/mm3/download.json`, `tools/ik2/download.json`), which `scripts/maya/run.py` reads out of
 the installed tree at run time. `maya.ini` is a choice of profile, not a pin.
 
 **Guardrails — violating any item means STOP, not update:**
@@ -34,8 +34,8 @@ the installed tree at run time. `maya.ini` is a choice of profile, not a pin.
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
 > choosing, and not the fork the llama-cpp recipes pin.
 
-> ⚠ **A bump changes pins, not code.** Do not touch `build.sh`, `scripts/maya-run.py`,
-> `scripts/maya_common.py` or the lifecycle scripts unless the smoke test proves an interface
+> ⚠ **A bump changes pins, not code.** Do not touch `build.sh`, `scripts/maya/run.py`,
+> `scripts/maya/common.py` or the lifecycle scripts unless the smoke test proves an interface
 > break — and report it before rewriting anything. Not `maya.ini` either.
 
 > ⚠ **`pixi.lock` is generated.** Regenerate with `pixi lock`; never hand-edit it.
@@ -56,22 +56,22 @@ the installed tree at run time. `maya.ini` is a choice of profile, not a pin.
 
 4. **Reinstall and prepare.**
    `pixi lock` → `pixi install -e maya` (no compile yet) →
-   `pixi r install-maya <profile>`. The build compiles `maya-hy4` for
-   `cuda_architectures` and writes `build/MAYA-BUILD.json`; `install-maya` then links the model
+   `pixi r maya-install <profile>`. The build compiles `maya-hy4` for
+   `cuda_architectures` and writes `build/MAYA-BUILD.json`; `maya-install` then links the model
    files out of the cache again, re-verifies them and rebuilds the pack in the new tree. An
    engine build that stops is reported with the compilers' last lines: check the recipe's
    `cuda-nvcc` build requirement, then that `llama_cpp_commit` matches.
 
 5. **Smoke-test.**
-   `pixi r start-maya <profile>` → `/v1/models` lists the profile's model with `"loaded"` and
+   `pixi r maya-start <profile>` → `/v1/models` lists the profile's model with `"loaded"` and
    `meta.n_ctx`; `/health` shows the same `version` as the recipe; one
    `POST /v1/chat/completions` answers with `reasoning_content`, not an error. Then
    `pixi r llama-benchy-maya` (a couple of minutes) to confirm throughput did not collapse, and
-   `pixi r stop-maya`.
+   `pixi r maya-stop`.
 
 6. **Cross-check the llama.cpp entry.** `models.ini`'s `[Hy4-Flash]` names the same GGUF
    (`hf = peasantsmith/Hy4-Flash-Maya-GGUF:Maya-S`, which resolves to the blobs Maya already
-   cached): `pixi run -e llamacpp-source-cuda start-llamacpp` +
+   cached): `pixi run -e llamacpp-source-cuda llamacpp-start` +
    `pixi r llama-benchy --model Hy4-Flash` proves it. If upstream llama.cpp now accepts the
    unscaled `per_layer_token_embd.weight` (see AGENTS.md), the binary envs work too — re-measure
    and update the README note.

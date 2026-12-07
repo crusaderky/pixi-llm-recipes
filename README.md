@@ -22,10 +22,10 @@ If you have an RTX 3080 (10 GB), you can find the old `models.ini` from that era
 ```bash
 curl -fsSL https://pixi.sh/install.sh | sh  # One-off installation
 pixi r install  # One-off installation of several components
-pixi r start-llamacpp  # Start llama.cpp server for local models
+pixi r llamacpp-start  # Start llama.cpp server for local models
 cd /path/to/workspace && pi  # Just like regular pi, but managed by pixi and sandboxed
 herdr  # Terminal multiplexer / agent orchestrator
-pixi r stop-llamacpp
+pixi r llamacpp-stop
 pixi r uninstall
 ```
 
@@ -33,9 +33,9 @@ pixi r uninstall
 
 ```bash
 powershell -ExecutionPolicy Bypass -c "irm -useb https://pixi.sh/install.ps1 | iex"  # One-off installation
-pixi r start-llamacpp  # Start llama.cpp server for local models
+pixi r llamacpp-start  # Start llama.cpp server for local models
 pixi r pi-unsafe /path/to/workspace  # Just like regular pi, but managed by pixi
-pixi r stop-llamacpp
+pixi r llamacpp-stop
 ```
 
 ## Inference engine variants
@@ -80,15 +80,15 @@ To start llama-cpp interactively (you will be asked on which environment you wan
 pixi r llama-version       # llama-server --version
 pixi r llama-list-devices  # llama-server --list-devices (output changes with backend!)
 pixi r llama-hello         # Download a model, load it, prompt "Hello world" and exit
-pixi r start-llamacpp    # Start the llama-server router in the background on port 9931
-pixi r stop-llamacpp 
-pixi r restart-llamacpp
+pixi r llamacpp-start    # Start the llama-server router in the background on port 9931
+pixi r llamacpp-stop
+pixi r llamacpp-restart
 ```
 
 Alternatively, you can select an environment non-interactively:
 
 ```bash
-pixi r -e llamacpp-source-cuda start-llamacpp
+pixi r -e llamacpp-source-cuda llamacpp-start
 ```
 
 ## Strata
@@ -104,12 +104,12 @@ pixi r strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case i
 pixi r strata-install Inkling    # (optional) prepare Inkling-2-Mini
 pixi r strata-install Hy4        # (optional) prepare Hy4-Flash
 pixi r strata-install Qwen4-35B  # (optional) prepare Qwen4-35B-A3B
-pixi r start-strata QFN          # Start server for Qwen3.8-Flash-Next
-pixi r start-strata Inkling      # Start server for Inkling-2-Mini
-pixi r start-strata Hy4          # Start server for Hy4-Flash
-pixi r start-strata Qwen4-35B    # Start server for Qwen4-35B-A3B
-pixi r restart-strata QFN        # Restart a named model
-pixi r stop-strata               # Stops whichever profile is running
+pixi r strata-start QFN          # Start server for Qwen3.8-Flash-Next
+pixi r strata-start Inkling      # Start server for Inkling-2-Mini
+pixi r strata-start Hy4          # Start server for Hy4-Flash
+pixi r strata-start Qwen4-35B    # Start server for Qwen4-35B-A3B
+pixi r strata-restart QFN        # Restart a named model
+pixi r strata-stop               # Stops whichever profile is running
 pixi r strata-help QFN           # Everything you can put in that profile
 ```
 
@@ -137,10 +137,10 @@ that it does not collide with llama-server (9931) or Strata (8082).
 
 ```bash
 pixi install -e maya         # the app, the engine (compiled here) and the Python runtime
-pixi r install-maya Hy4      # fetch the model files, link them, build the pack, write the config
-pixi r start-maya Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
-pixi r restart-maya Hy4      # restart a named model
-pixi r stop-maya             # stop whichever profile is running
+pixi r maya-install Hy4      # fetch the model files, link them, build the pack, write the config
+pixi r maya-start Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
+pixi r maya-restart Hy4      # restart a named model
+pixi r maya-stop             # stop whichever profile is running
 pixi r maya-help Hy4         # every parameter you can put in that profile
 ```
 
@@ -159,10 +159,10 @@ install`) prevents the issue.
 All models were carefully cherry-picked and tuned.
 
 Strata and Maya models are configured in `strata.ini` and `maya.ini` respectively. You
-need to explicitly run `pixi r start-strata <model>` / `pixi r start-maya <model>` to
+need to explicitly run `pixi r strata-start <model>` / `pixi r maya-start <model>` to
 start serving a model with either engine. Llama.cpp models are defined in `models.ini`
 (llama-server's native preset format). They are served on demand after starting the
-router `pixi r start-llamacpp`.
+router `pixi r llamacpp-start`.
 
 | Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
@@ -242,7 +242,7 @@ Caps the RAM **and page cache** llama-server gets, to see how a model behaves on
 a machine with less RAM than this one (Linux + systemd only; off by default):
 
 ```bash
-pixi r start-llamacpp --host-ram 16G  # cgroup v2 MemoryMax, swap disabled
+pixi r llamacpp-start --host-ram 16G  # cgroup v2 MemoryMax, swap disabled
 systemctl --user status llama-server-9931.scope  # prints "Memory: … (max: …)"
 ```
 
@@ -469,7 +469,7 @@ clutter — the push check is a `git push --dry-run`):
 ## Benchmarking
 
 `llama-benchy` measures tok/s throughput against a live llama-server, so start one first
-(e.g. `pixi r -e llamacpp-source-cuda start-llamacpp`). Then:
+(e.g. `pixi r -e llamacpp-source-cuda llamacpp-start`). Then:
 
 ```bash
 pixi r llama-benchy --model <model alias>

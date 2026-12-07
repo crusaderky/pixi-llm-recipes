@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import sys
 
-from strata_common import (
+from common import (
     COMMAND_FLAGS,
     ENV_FLAGS,
     GGUF_DIR_FLAG,
@@ -66,7 +66,7 @@ def main() -> int:
     )
     print(
         "  profile: task argument > STRATA_PROFILE > the first section of strata.ini\n"
-        "  names and aliases match case-insensitively; start-strata/restart-strata\n"
+        "  names and aliases match case-insensitively; strata-start/strata-restart\n"
         "  require one, the other scripts may fall back to the first section\n"
         "  key precedence: command line > "
         + ", ".join(sorted(ENV_FLAGS))
@@ -80,7 +80,7 @@ def main() -> int:
     print(
         "  refused here (one-shot commands, give them after `--`): "
         + ", ".join(sorted(COMMAND_FLAGS))
-        + f", {GGUF_DIR_FLAG} (set by scripts/strata-run.py)\n"
+        + f", {GGUF_DIR_FLAG} (set by scripts/strata/run.py)\n"
         "  this wrapper's own: " + ", ".join(sorted(WRAPPER_FLAGS))
     )
     print()

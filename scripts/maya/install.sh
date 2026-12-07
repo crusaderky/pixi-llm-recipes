@@ -13,9 +13,9 @@ set -o pipefail
 # preparation record, so installing another one leaves the earlier models alone.
 #
 # This is also the command that applies a change to a setting maya.py only reads when it
-# prepares (`context`, `drafting`, `no-vision`, ...): `pixi run start-maya <profile>` runs the
+# prepares (`context`, `drafting`, `no-vision`, ...): `pixi run maya-start <profile>` runs the
 # same thing when the profile moved, and this makes it visible. `--` forwards anything else to
-# Maya's own setup, e.g. `pixi run install-maya Hy4 -- --repack`.
+# Maya's own setup, e.g. `pixi run maya-install Hy4 -- --repack`.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$PWD/maya.log"
@@ -45,4 +45,4 @@ done
 export MAYA_PROFILE="${PROFILE}"
 
 echo "Logging to ${LOG}"
-python "${SCRIPT_DIR}/maya-run.py" --no-start "${ARGS[@]}" 2>&1 | tee -a "${LOG}"
+python "${SCRIPT_DIR}/run.py" --no-start "${ARGS[@]}" 2>&1 | tee -a "${LOG}"

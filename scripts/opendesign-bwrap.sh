@@ -219,7 +219,7 @@ done < <(env | grep -oE '^(OD_|OPEN_DESIGN)[^=]+')
 
 # Pi setup, before entering bwrap: the same seeding bwrap-pi.sh does, so the
 # daemon's Pi sees a package set and a config identical to the Pi launcher's.
-# inject-strata-model.sh is deliberately NOT run: it needs Python, and the
+# scripts/strata/inject-model.sh is deliberately NOT run: it needs Python, and the
 # normal Pi launcher already keeps the Strata provider entry in models.json.
 mkdir -p "$HOME/.pi/agent/sessions"
 for f in auth trust settings; do

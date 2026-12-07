@@ -5,7 +5,7 @@ set -o pipefail
 # Prepare everything Strata needs before it can start, without starting it: the model
 # shards into the shared Hugging Face cache (the same blobs `llama-server -hf` uses), the
 # expert pack, the MTP draft layer and the run config, all inside $CONDA_PREFIX. Output goes
-# to the terminal and into strata.log in the current directory, where start-strata.sh logs.
+# to the terminal and into strata.log in the current directory, where start.sh logs.
 #
 # The first argument names one profile from strata.ini (a section or an alias); it prepares
 # only that model. Several profiles share this env, each with its own run config and
@@ -13,7 +13,7 @@ set -o pipefail
 #
 # What it prepares is whatever that profile says right now, so this is also the command that
 # applies a change to a flag setup.py only reads when preparing (`kv`, `parallel`, `vision`,
-# `low-ram`, ...). `pixi run start-strata <profile>` runs the same thing on its first start,
+# `low-ram`, ...). `pixi run strata-start <profile>` runs the same thing on its first start,
 # and again whenever that profile moves; running it first only makes it visible.
 #
 # `--` forwards anything else to Strata's own setup.py, e.g.
@@ -47,4 +47,4 @@ done
 export STRATA_PROFILE="${PROFILE}"
 
 echo "Logging to ${LOG}"
-python "${SCRIPT_DIR}/strata-run.py" --no-start "${ARGS[@]}" 2>&1 | tee -a "${LOG}"
+python "${SCRIPT_DIR}/run.py" --no-start "${ARGS[@]}" 2>&1 | tee -a "${LOG}"

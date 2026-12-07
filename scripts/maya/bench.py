@@ -26,15 +26,19 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from llama_benchy_book import seed_book_cache
-from maya_common import (
+# ``llama_benchy_book`` lives one level up, in ``scripts/``.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common import (  # noqa: E402
     flag_value,
     profiles,
     read_ini,
     select_profile,
     selected_profile,
 )
+from llama_benchy_book import seed_book_cache  # noqa: E402
 
 #: what this project asks llama-benchy for: no prefix cache to hit, 7 runs, 128 generated
 #: tokens. Everything else is llama-benchy's own default. The tokenizer is added per model.
@@ -146,7 +150,7 @@ def main() -> int:
         for line in tried:
             print(f"  {line}", file=sys.stderr)
         print(
-            "start it with pixi run start-maya <profile> (the port is `port` in maya.ini, and "
+            "start it with pixi run maya-start <profile> (the port is `port` in maya.ini, and "
             "MAYA_PORT or --port override it)",
             file=sys.stderr,
         )

@@ -3,7 +3,7 @@ set -o errexit
 set -o pipefail
 
 # Stop Maya. SIGTERM is what it expects: maya.py stops the server and the engine with itself
-# (the pid file start-maya.sh writes holds that process). A Maya started from another conda
+# (the pid file start.sh writes holds that process). A Maya started from another conda
 # env -- or before the pid file existed -- is still found by its command line, which names the
 # writable app tree in ~/.cache and the engine beside it.
 

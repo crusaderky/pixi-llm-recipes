@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Run one Project Maya profile out of the pixi environment.
 
-    pixi run start-maya Hy4                     # serve (prepares first if the profile is new)
-    pixi run install-maya Hy4                   # prepare only: files, links, pack, config
-    pixi run start-maya Hy4 -- --context 131072 # anything after `--` goes to maya.py
-    python scripts/maya-run.py --print port     # what start-maya.sh asks it
+    pixi run maya-start Hy4                     # serve (prepares first if the profile is new)
+    pixi run maya-install Hy4                   # prepare only: files, links, pack, config
+    pixi run maya-start Hy4 -- --context 131072 # anything after `--` goes to maya.py
+    python scripts/maya/run.py --print port     # what start.sh asks it
 
 Three things this adds over calling ``maya.py`` directly, and one it takes away:
 
@@ -51,7 +51,7 @@ Two smaller ones:
   ``WAYLAND_DISPLAY`` are dropped from the environment the start inherits.
 
 The port comes from ``maya.ini`` too: llama-server owns 9931 and Strata 8082, so these do not
-collide. A port someone else owns is refused by ``start-maya.sh`` rather than taken over.
+collide. A port someone else owns is refused by ``start.sh`` rather than taken over.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from maya_common import (
+from common import (
     CONFIG_FLAGS,
     MANIFESTS,
     PROFILE_ENV,
@@ -123,7 +123,7 @@ def pin_engine_args(config: Path, pairs: list[tuple[str, str | None]]) -> None:
     `--kv`, `--kv-streaming` and `--kv-resident` are the engine's own options: maya.py has no
     flag for them, and its setup rewrites `args` from what it works out, so a value written
     there by hand does not survive the next prepare. They are written here instead, right
-    after a prepare -- which is why they are part of the prepare signature (maya_common): a
+    after a prepare -- which is why they are part of the prepare signature (common): a
     change in maya.ini prepares again and rewrites the config with the new value.
     """
     wanted = [(flag, value) for flag, value in pairs if flag in CONFIG_FLAGS]
@@ -496,7 +496,7 @@ def main() -> int:
         if no_prepare:
             die(
                 f"profile {profile} needs preparing ({why}) and --no-prepare was given",
-                "run `pixi run install-maya <profile>`",
+                "run `pixi run maya-install <profile>`",
             )
         say(f"Preparing {profile} ({why})")
         args = [
@@ -525,7 +525,7 @@ def main() -> int:
         say(f"Prepared: {config.name}")
         pin_engine_args(config, pairs)
         if has_flag(pairs, "--no-start"):
-            say(f"Run `pixi run start-maya {profile}` to serve it.")
+            say(f"Run `pixi run maya-start {profile}` to serve it.")
             return 0
     elif has_flag(pairs, "--no-start"):
         say(f"{profile} is prepared ({config.name}); nothing to do.")

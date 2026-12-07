@@ -9,16 +9,16 @@ set -o pipefail
 # The app tree, the engine the recipe compiled and the run configs live in the environment
 # ($CONDA_PREFIX/opt/maya); the model files are symlinks there into ~/.cache/huggingface/hub --
 # the same blobs llama-server -hf uses. So `pixi clean` or a recreated environment never costs
-# a download: `pixi r install-maya <profile>` puts the links, the pack and the config back.
+# a download: `pixi r maya-install <profile>` puts the links, the pack and the config back.
 #
 # A profile's first start downloads its files (~117 GB for Hy4-Flash · Maya-S with its n-gram
-# table), links them and indexes them into a pack; `pixi run install-maya <profile>` does that
+# table), links them and indexes them into a pack; `pixi run maya-install <profile>` does that
 # without starting anything. Nothing is compiled: the engine came with the package.
 #
 # Maya listens on the port maya.ini says (`port`): llama-server owns 9931 and Strata 8082, so
 # these do not collide. A port someone else owns is refused rather than taken over.
 
-# --check-profile is internal to restart-maya.sh; everything else is either this script's
+# --check-profile is internal to restart.sh; everything else is either this script's
 # model/port selector or an argument for maya.py.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PORT=""
@@ -60,22 +60,22 @@ done
 export MAYA_PROFILE="${PROFILE}"
 
 if [[ -z "${PROFILE}" ]]; then
-    echo "A model name is required: pixi run start-maya <profile> (or restart-maya <profile>)." >&2
+    echo "A model name is required: pixi run maya-start <profile> (or maya-restart <profile>)." >&2
     echo "Use a maya.ini section or alias, e.g. Hy4; matching ignores case." >&2
     exit 2
 fi
 # Resolve the name/alias before a restart stops anything or a port check starts a server.
-# maya-run.py matches case-insensitively and lists the known names on a miss.
-python "${SCRIPT_DIR}/maya-run.py" --print model > /dev/null
+# run.py matches case-insensitively and lists the known names on a miss.
+python "${SCRIPT_DIR}/run.py" --print model > /dev/null
 if [[ "${CHECK_ONLY}" == 1 ]]; then
     exit 0
 fi
 
-# --port here, then MAYA_PORT, then the profile -- the same order scripts/maya-run.py
+# --port here, then MAYA_PORT, then the profile -- the same order scripts/maya/run.py
 # applies. The wrapper is asked rather than a number written here, so the health check below
 # polls the port Maya is about to listen on.
 if [[ -z "${PORT}" ]]; then
-    PORT="${MAYA_PORT:-$(python "${SCRIPT_DIR}/maya-run.py" --print port 2> /dev/null || true)}"
+    PORT="${MAYA_PORT:-$(python "${SCRIPT_DIR}/run.py" --print port 2> /dev/null || true)}"
 fi
 if [[ -z "${PORT}" ]]; then
     echo "No port to start on: set one in maya.ini (port = ...) or pass --port <n>." >&2
@@ -97,13 +97,13 @@ if server_is_up; then
         exit 0
     fi
     echo "Port ${PORT} is in use by another server (llama-server, Strata, another Maya)." >&2
-    echo "Stop it first (pixi run stop-llamacpp / stop-strata), then start Maya again." >&2
+    echo "Stop it first (pixi run llamacpp-stop / strata-stop), then start Maya again." >&2
     exit 1
 fi
 
 echo "Logging to ${LOG}"
 echo "The first start of a profile downloads its files and compiles its engine; see ${LOG}."
-nohup python "${SCRIPT_DIR}/maya-run.py" --port "${PORT}" "${ARGS[@]}" >> "${LOG}" 2>&1 &
+nohup python "${SCRIPT_DIR}/run.py" --port "${PORT}" "${ARGS[@]}" >> "${LOG}" 2>&1 &
 SERVER_PID=$!
 echo "${SERVER_PID}" > "${PIDFILE}"
 

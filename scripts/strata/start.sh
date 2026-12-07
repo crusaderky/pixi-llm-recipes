@@ -15,12 +15,12 @@ set -o pipefail
 # (~/.cache/huggingface/hub, the same blobs `llama-server -hf` uses), takes ~5 GB of MTP
 # tensors out of the Qwen checkpoint and prepares the pack. That is a couple of minutes, once;
 # later starts only load the model (~40 s) -- unless strata.ini changed something setup.py
-# only reads when preparing, which re-prepares once (see scripts/strata-run.py).
+# only reads when preparing, which re-prepares once (see scripts/strata/run.py).
 #
 # Strata listens on the port strata.ini says (`port`): llama-server owns 9931, so these
 # do not collide. A port someone else owns is refused rather than taken over.
 
-# --check-profile is internal to restart-strata.sh; everything else is either this script's
+# --check-profile is internal to restart.sh; everything else is either this script's
 # model/port selector or an argument for setup.py.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PORT=""
@@ -62,22 +62,22 @@ done
 export STRATA_PROFILE="${PROFILE}"
 
 if [[ -z "${PROFILE}" ]]; then
-    echo "A model name is required: pixi run start-strata <profile> (or restart-strata <profile>)." >&2
+    echo "A model name is required: pixi run strata-start <profile> (or strata-restart <profile>)." >&2
     echo "Use a strata.ini section or alias, e.g. QFN or Inkling; matching ignores case." >&2
     exit 2
 fi
 # Resolve the name/alias before a restart stops anything or a port check starts a server.
 # select_profile() matches case-insensitively and lists the known names on a miss.
-python "${SCRIPT_DIR}/strata-run.py" --print family > /dev/null
+python "${SCRIPT_DIR}/run.py" --print family > /dev/null
 if [[ "${CHECK_ONLY}" == 1 ]]; then
     exit 0
 fi
 
-# --port here, then STRATA_PORT, then the profile -- the same order scripts/strata-run.py
+# --port here, then STRATA_PORT, then the profile -- the same order scripts/strata/run.py
 # applies. The wrapper is asked rather than a number written here, so the health check below
 # polls the port Strata is about to listen on.
 if [[ -z "${PORT}" ]]; then
-    PORT="${STRATA_PORT:-$(python "${SCRIPT_DIR}/strata-run.py" --print port 2> /dev/null || true)}"
+    PORT="${STRATA_PORT:-$(python "${SCRIPT_DIR}/run.py" --print port 2> /dev/null || true)}"
 fi
 if [[ -z "${PORT}" ]]; then
     echo "No port to start on: set one in strata.ini (port = ...) or pass --port <n>." >&2
@@ -99,12 +99,12 @@ if server_is_up; then
         exit 0
     fi
     echo "Port ${PORT} is in use by another server (llama-server, another Strata)." >&2
-    echo "Stop it first (pixi run stop-llamacpp), then start Strata again." >&2
+    echo "Stop it first (pixi run llamacpp-stop), then start Strata again." >&2
     exit 1
 fi
 
 echo "Logging to ${LOG}"
-nohup python "${SCRIPT_DIR}/strata-run.py" --port "${PORT}" "${ARGS[@]}" >> "${LOG}" 2>&1 &
+nohup python "${SCRIPT_DIR}/run.py" --port "${PORT}" "${ARGS[@]}" >> "${LOG}" 2>&1 &
 SERVER_PID=$!
 echo "${SERVER_PID}" > "${PIDFILE}"
 

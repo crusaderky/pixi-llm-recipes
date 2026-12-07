@@ -32,7 +32,7 @@ import os
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from maya_common import (  # noqa: E402
+from common import (  # noqa: E402
     PROFILE_ENV,
     package_app_dirs,
     profile_rows,

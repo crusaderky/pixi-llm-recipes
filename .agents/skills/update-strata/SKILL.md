@@ -19,7 +19,7 @@ the recipe vendors must move with it.
 | `cuda_architectures` | same `context:` block                           | **never** (`86` = RTX 30 series)                                      |
 
 Hugging Face pins are **not** ours: `HF_REVISIONS` (`setup.py`) and `PINNED_REVISION`
-(`tools/mtp_fetch.py`) live upstream and `scripts/strata-run.py` reads them out of the installed
+(`tools/mtp_fetch.py`) live upstream and `scripts/strata/run.py` reads them out of the installed
 `setup.py` at run time, so a revision bump needs no edit here. It does mean the first start after
 such a bump fetches that revision's files into `~/.cache/huggingface/hub` again (the old
 revision's blobs stay until `hf cache delete`).
@@ -35,8 +35,8 @@ revision's blobs stay until `hf cache delete`).
 > tools (`iq_pack.py`, `pack_index.py`, the tokenizer builder) read GGUFs through that commit's
 > `gguf-py`.
 
-> ⚠ **A version bump changes pins, not code.** Do not touch `build.sh`, `scripts/strata-run.py`,
-> `scripts/strata_common.py` or the lifecycle scripts unless Phase 5 reports a real interface
+> ⚠ **A version bump changes pins, not code.** Do not touch `build.sh`, `scripts/strata/run.py`,
+> `scripts/strata/common.py` or the lifecycle scripts unless Phase 5 reports a real interface
 > break — and if it does, report it before rewriting anything. Not `strata.ini` either: which
 > model this machine serves, at what context and what VRAM reserve, is the owner's choice and
 > lives there.
@@ -63,7 +63,7 @@ grep -n "LLAMA_CPP_COMMIT\|^PY_PACKAGES" /tmp/strata-setup.py; cat /tmp/strata-r
 ```
 
 Diff the package names against the recipe's `requirements.run`. If a name is missing there, add
-it — these are the packages `scripts/strata-run.py` checks for instead of letting setup.py pip
+it — these are the packages `scripts/strata/run.py` checks for instead of letting setup.py pip
 into the prefix. Requirements carrying a marker that does not apply on Linux (e.g.
 `colorama; sys_platform == "win32"`) need **no** conda counterpart: the wrapper evaluates markers
 before checking, so it never reports them missing.
@@ -91,9 +91,9 @@ at `0`, and leave the `skip:` list, `dynamic_linking`, and the CUDA requirements
 ```bash
 pixi install -e strata              # ~5-9 min: compiles the engine + image encoder for the new sources
 pixi run -e strata strata-install   # re-prepares: re-verifies the model, rewrites the run config
-pixi run -e strata start-strata     # ~40 s warm, then /health says "loaded": true
+pixi run -e strata strata-start   # ~40 s warm, then /health says "loaded": true
 curl -s http://127.0.0.1:8082/health
-pixi run -e strata stop-strata
+pixi run -e strata strata-stop
 ```
 
 (`8082` is what `strata.ini` sets; `pixi run -e strata strata-help` prints the port and every
@@ -105,7 +105,7 @@ other parameter the wrapper is about to pass.)
 - Run `strata-install` after a bump even though the model is already prepared: it re-prepares
   whatever `strata.ini` says right now, and the run config
   (`$CONDA_PREFIX/opt/strata/strata-<tag>.json`) is what carries the engine arguments and the
-  context size — a plain `start-strata` reuses an existing config untouched unless the
+  context size — a plain `strata-start` reuses an existing config untouched unless the
   preparation signature in `<data-dir>/strata-prepared.json` moved. `strata-install`
   is also the cheapest interface test — it exercises the `FAMILIES`/`MODELS`/`--gguf-dir` paths
   in the wrapper (~2 min, no download).
@@ -119,7 +119,7 @@ other parameter the wrapper is about to pass.)
   pixi run -e strata strata-install   # pack ~2 min; re-fetches the ~5 GB of MTP tensors
   ```
 
-  The re-fetch is expected: `strata-run.py` trims the MTP build inputs after every successful
+  The re-fetch is expected: `scripts/strata/run.py` trims the MTP build inputs after every successful
   prep (they are ~6 GB and never read again).
 - Evidence lives in `strata.log` (repo root, the start/stop messages) and
   `$CONDA_PREFIX/opt/strata/strata-<tag>.log` (the engine's own load log — the `strata mtp: draft
@@ -127,7 +127,7 @@ other parameter the wrapper is about to pass.)
 
 ## Phase 5 — interface checklist
 
-An exact pin is not enough: `build.sh` and `scripts/strata-run.py` call into upstream's `setup.py`
+An exact pin is not enough: `build.sh` and `scripts/strata/run.py` call into upstream's `setup.py`
 and tools **by name**. After `pixi install -e strata`, anything printed below is a real break:
 
 ```bash
@@ -186,7 +186,7 @@ EOF
 ```
 
 The engine binaries matter too: `engine/strata` and `engine/strata-vision` must exist and be
-executable (Phase 4's smoke test proves they run — `strata-run.py` also depends on setup.py's
+executable (Phase 4's smoke test proves they run — `scripts/strata/run.py` also depends on setup.py's
 `EXE`/`VEXE` names matching what `build.sh` copied; `engine/strata --version` prints the engine
 package number, which is not the app version — 0.2.9 ships the 0.1.55 engine).
 

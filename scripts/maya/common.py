@@ -1,13 +1,13 @@
 """Shared Project Maya command-line primitives.
 
-Used by ``maya-run.py`` (which runs Maya's own ``maya.py``), ``maya-help.py`` (which prints
-every flag ``maya.py`` accepts), ``llama-benchy-maya.py`` (which benchmarks whatever the live
-server is serving) and ``inject-maya-model.sh`` (which points pi at every profile).
-``start-maya.sh`` reads it through ``maya-run.py --print <key>``.
+Used by ``run.py`` (which runs Maya's own ``maya.py``), ``help.py`` (which prints every flag
+``maya.py`` accepts), ``bench.py`` (which benchmarks whatever the live server is serving)
+and ``inject-model.sh`` (which points pi at every profile). ``start.sh`` reads it through
+``run.py --print <key>``.
 
 ``maya.ini`` in the project root holds one section per model profile. Every key of the
 active section becomes an argument for Maya's ``maya.py``, exactly as
-``pixi run start-maya Hy4 -- --<key> <value>`` would pass it. A profile is named by its
+``pixi run maya-start Hy4 -- --<key> <value>`` would pass it. A profile is named by its
 section or by one of its ``aliases``, case-insensitively; ``MAYA_PROFILE`` selects it, and
 with no selection the first section wins. Precedence, highest first: the command line, the
 ``MAYA_*`` environment, the profile's section in ``maya.ini``.
@@ -24,9 +24,9 @@ Two things this module adds on top of that translation:
   expects, so a size is downloaded once for both engines and nothing is copied.
 
 The scripts that import this live in the same directory and are invoked as
-``python scripts/<name>.py``, so ``sys.path[0]`` is ``scripts/`` and a plain
-``import maya_common`` resolves. (Their own file names are hyphenated and therefore not
-importable, which is why this module carries the shared code.)
+``python scripts/maya/<name>.py``, so ``sys.path[0]`` is ``scripts/maya/`` and a plain
+``import common`` resolves. (The lifecycle scripts are bash; this module carries the
+Python code they share.)
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ START_FLAGS = frozenset({"--port", "--host", "--api-key", "--gpus", "--gpu"})
 
 #: engine flags maya.py has no option of its own for: they belong in the run config's `args`
 #: (the command line the engine runs with), so they are never forwarded to maya.py and
-#: scripts/maya-run.py writes them into the config after a prepare -- which is why they are
+#: scripts/maya/run.py writes them into the config after a prepare -- which is why they are
 #: part of the prepare signature.  `--kv` is the attention cache's format: Hy4-Flash's
 #: `maya-hy4` takes `auto` (F16 rows wherever the context fits in VRAM), `f16` and `q8`
 #: (8-bit rows, ~9.6 KB a token against ~17 KB); the GLM and Qwen engines take `int8`,
@@ -104,21 +104,21 @@ START_FLAGS = frozenset({"--port", "--host", "--api-key", "--gpus", "--gpu"})
 #: (`auto` / `on` / `off`) and `--kv-resident N` are the same engine's KV streaming.
 CONFIG_FLAGS = frozenset({"--kv", "--kv-streaming", "--kv-resident"})
 
-#: set by scripts/maya-run.py itself, and refused in maya.ini rather than forwarded twice
+#: set by scripts/maya/run.py itself, and refused in maya.ini rather than forwarded twice
 WRAPPER_SET = {
     "--backend": "this project packages the CUDA backend only (the recipe is CUDA-only)",
-    "--model-dir": "scripts/maya-run.py sets it to the folder of hard links into the shared "
+    "--model-dir": "scripts/maya/run.py sets it to the folder of hard links into the shared "
     "Hugging Face cache",
-    "--models-dir": "scripts/maya-run.py sets it to the app tree's models/ folder",
+    "--models-dir": "scripts/maya/run.py sets it to the app tree's models/ folder",
     "--llama-dir": "the llama.cpp source the recipe installs is handed to setup.py by "
-    "scripts/maya-run.py",
+    "scripts/maya/run.py",
     "--yes": "every task runs non-interactively",
     "--plain": "every task runs non-interactively",
     "--download-model": "files come from the shared Hugging Face cache: run "
-    "`pixi run install-maya <profile>`",
+    "`pixi run maya-install <profile>`",
 }
 
-#: this wrapper's own switches: they decide what maya-run.py does, and maya.py has no flag
+#: this wrapper's own switches: they decide what run.py does, and maya.py has no flag
 #: of that name, so they are never forwarded
 WRAPPER_FLAGS = frozenset({"--print", "--profile", "--no-prepare", "--force-setup"})
 
@@ -172,8 +172,8 @@ MANIFESTS = {
 #  maya.ini
 # ---------------------------------------------------------------------------
 def repo_root() -> Path:
-    """The project root: this module lives in its `scripts/` folder."""
-    return Path(__file__).resolve().parent.parent
+    """The project root: this module lives two levels down, in `scripts/maya/`."""
+    return Path(__file__).resolve().parents[2]
 
 
 def ini_path() -> Path:
@@ -266,7 +266,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
             sys.exit(
                 f"{path}: {flag} is a one-shot command, not a setting -- it would run on "
                 f"every start. Pass it on the command line instead: "
-                f"pixi run install-maya <profile> -- {flag}"
+                f"pixi run maya-install <profile> -- {flag}"
             )
         if flag in WRAPPER_SET:
             sys.exit(f"{path}: {flag} is not a setting: {WRAPPER_SET[flag]}")
@@ -372,7 +372,7 @@ def prepare_signature(pairs: Sequence[Pair]) -> list[list[str]]:
     A start of an installed run config applies that config's `args` to the engine verbatim,
     so a `--context` or `--drafting` that appears only on a start changes nothing: the config
     already says what the engine runs with.  Recording this next to the cache makes a change
-    in maya.ini visible, and scripts/maya-run.py prepares again when it moves.  The engine
+    in maya.ini visible, and scripts/maya/run.py prepares again when it moves.  The engine
     flags of `CONFIG_FLAGS` are in it for the same reason even though maya.py never sees them:
     the wrapper rewrites the config's `args` after the prepare, and dropping one from
     maya.ini has to drop it from the config too.
@@ -417,7 +417,7 @@ def models_root() -> Path:
     and a symlink costs nothing. Maya needs a writable folder (it writes its pack inside it)
     and each file under the name its manifest publishes -- the n-gram table under the name of
     the one file every size shares, not the size's own shard-2 name. A `pixi clean` or an env
-    update drops the links and the pack, and `pixi r install-maya <profile>` puts them back
+    update drops the links and the pack, and `pixi r maya-install <profile>` puts them back
     from the cache with no download (`MAYA_MODELS_DIR` moves the folder).
     """
     return Path(os.environ.get("MAYA_MODELS_DIR") or package_app_dir() / "models")
@@ -468,7 +468,7 @@ def package_app_dir() -> Path:
         return found[0]
     sys.exit(
         "no Maya installation found: run this through the pixi tasks "
-        "(pixi run start-maya / install-maya / maya-help), or set MAYA_APP"
+        "(pixi run maya-start / maya-install / maya-help), or set MAYA_APP"
     )
 
 

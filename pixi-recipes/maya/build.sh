@@ -7,7 +7,7 @@ set -euo pipefail
 #
 # This package compiles the one engine it deploys -- `maya-hy4`, for Hy4-Flash -- so the
 # environment needs no nvcc, no g++ and no CMake at run time: a GPU host that runs models
-# should not carry a toolchain for them. scripts/maya-run.py then drives Maya's own setup
+# should not carry a toolchain for them. scripts/maya/run.py then drives Maya's own setup
 # with the engine step replaced by a check of this package's build, and a start of an
 # installed run config compiles nothing at all.
 #

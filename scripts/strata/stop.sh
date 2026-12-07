@@ -3,7 +3,7 @@ set -o errexit
 set -o pipefail
 
 # Stop Strata. SIGTERM is what the server expects: it answers the engine with QUIT and
-# shuts it down (the pid file start-strata.sh writes holds the server's own pid, since
+# shuts it down (the pid file start.sh writes holds the server's own pid, since
 # setup.py execs into it). A server started from another conda env -- or before the pid
 # file existed -- is still found by its command line.
 

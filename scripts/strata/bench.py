@@ -26,9 +26,13 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from llama_benchy_book import seed_book_cache
-from strata_common import flag_value, installed_ports, resolve_port, strata_args
+# ``llama_benchy_book`` lives one level up, in ``scripts/``.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from common import flag_value, installed_ports, resolve_port, strata_args  # noqa: E402
+from llama_benchy_book import seed_book_cache  # noqa: E402
 
 #: Qwen4 has its own tokenizer, in a subfolder of the model repo. llama-benchy accepts a
 #: local tokenizer.json path, so hand it the pinned file from the shared Hub cache.
@@ -119,7 +123,7 @@ def main() -> int:
     if not ports:
         print(
             "no port to ask: set `port` in strata.ini, or start the server with "
-            "pixi run start-strata",
+            "pixi run strata-start",
             file=sys.stderr,
         )
         return 1
@@ -153,7 +157,7 @@ def main() -> int:
         for line in tried:
             print(f"  {line}", file=sys.stderr)
         print(
-            "start it with pixi run start-strata (the port is `port` in strata.ini, and "
+            "start it with pixi run strata-start (the port is `port` in strata.ini, and "
             "STRATA_PORT or --port override it)",
             file=sys.stderr,
         )

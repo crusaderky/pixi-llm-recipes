@@ -90,7 +90,7 @@ about:
     Every model family has its own C++/CUDA engine, compiled against llama.cpp at the commit
     setup.py pins. This package installs the app tree, that llama.cpp source, and the engine of
     the family it packages -- Hy4-Flash (`maya-hy4`) -- compiled here for the architectures in
-    `cuda_architectures`. The environment therefore carries no compiler: scripts/maya-run.py
+    `cuda_architectures`. The environment therefore carries no compiler: scripts/maya/run.py
     drives Maya's own setup with the engine step replaced by a check of this package's build.
     The model files are not part of the package: they are fetched into the shared Hugging Face
     cache, where llama-server finds the same blobs.

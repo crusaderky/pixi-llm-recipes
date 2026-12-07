@@ -1,13 +1,13 @@
 """Shared Strata command-line primitives.
 
-Used by ``strata-run.py`` (which runs Strata's own ``setup.py``), ``strata-help.py`` (which
-prints every flag ``setup.py`` accepts) and ``llama-benchy-strata.py`` (which benchmarks
-whatever the server is serving). ``start-strata.sh`` reads it through ``strata-run.py
---print <key>``; ``inject-strata-model.sh`` imports it to list every profile at once.
+Used by ``run.py`` (which runs Strata's own ``setup.py``), ``help.py`` (which prints every
+flag ``setup.py`` accepts) and ``bench.py`` (which benchmarks whatever the server is
+serving). ``start.sh`` reads it through ``run.py --print <key>``; ``inject-model.sh``
+imports it to list every profile at once.
 
 ``strata.ini`` in the project root holds one section per model profile. Every key of the
 active section becomes an argument for ``setup.py``, exactly as
-``pixi run start-strata QFN -- --<key> <value>`` would pass it. A profile is named by its
+``pixi run strata-start QFN -- --<key> <value>`` would pass it. A profile is named by its
 section or by one of its ``aliases``, case-insensitively; ``STRATA_PROFILE`` selects it, and
 with no selection the first section wins. Precedence, highest first: the command line, the
 ``STRATA_*`` environment, the profile's section in ``strata.ini``. The file is required --
@@ -15,9 +15,9 @@ the settings live there and not in this code, so there is nothing here to keep i
 it.
 
 The scripts that import this live in the same directory and are invoked as
-``python scripts/<name>.py``, so ``sys.path[0]`` is ``scripts/`` and a plain
-``import strata_common`` resolves.  (Their own file names are hyphenated and therefore not
-importable, which is why this module carries the shared code.)
+``python scripts/strata/<name>.py``, so ``sys.path[0]`` is ``scripts/strata/`` and a plain
+``import common`` resolves.  (The lifecycle scripts are bash; this module carries the
+Python code they share.)
 """
 
 from __future__ import annotations
@@ -63,7 +63,7 @@ VALUELESS_FLAGS = frozenset(
 #: a value that means "not this flag at all", for a key of ``VALUELESS_FLAGS``
 OFF_VALUES = frozenset({"false", "off", "no", "none", "0"})
 
-#: this wrapper's own switches: they decide what ``strata-run.py`` does, and setup.py has no
+#: this wrapper's own switches: they decide what ``run.py`` does, and setup.py has no
 #: flag of that name, so they are never forwarded
 WRAPPER_FLAGS = frozenset({"--keep-mtp-inputs"})
 
@@ -130,8 +130,8 @@ GGUF_DIR_FLAG = "--gguf-dir"
 #  strata.ini
 # ---------------------------------------------------------------------------
 def repo_root() -> Path:
-    """The project root: this module lives in its `scripts/` folder."""
-    return Path(__file__).resolve().parent.parent
+    """The project root: this module lives two levels down, in `scripts/strata/`."""
+    return Path(__file__).resolve().parents[2]
 
 
 def ini_path() -> Path:
@@ -231,7 +231,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
             )
         if flag == GGUF_DIR_FLAG:
             sys.exit(
-                f"{path}: {GGUF_DIR_FLAG} is set by scripts/strata-run.py itself: it is the "
+                f"{path}: {GGUF_DIR_FLAG} is set by scripts/strata/run.py itself: it is the "
                 "folder of symlinks into ~/.cache/huggingface/hub, the same blobs "
                 "llama-server -hf downloads."
             )
@@ -345,7 +345,7 @@ def prepare_signature(pairs: Sequence[Pair]) -> list[list[str]]:
     setup.py's start path hands its `cfg["args"]` to the engine verbatim, so a `--kv` or a
     `--parallel` that only ever appears on a start changes nothing: the run config already
     says what the engine runs with.  Recording this next to the data makes a change in
-    strata.ini visible, and scripts/strata-run.py re-prepares when it moves.  (The wrapper
+    strata.ini visible, and scripts/strata/run.py re-prepares when it moves.  (The wrapper
     can apply `context` and the drafter without that: see `pin_context` / `pin_drafting`.)
     """
     skip = START_FLAGS | WRAPPER_FLAGS | COMMAND_FLAGS | INSTALL_FLAGS
@@ -432,7 +432,7 @@ def app_dir() -> Path:
         return found[0]
     sys.exit(
         "no Strata installation found: run this through the pixi tasks "
-        "(pixi run start-strata / strata-install / strata-help), or set STRATA_ROOT"
+        "(pixi run strata-start / strata-install / strata-help), or set STRATA_ROOT"
     )
 
 
@@ -557,7 +557,7 @@ def resolve_model_name(pairs: Sequence[Pair]) -> str | None:
 
     The installed run config wins. Before the profile has been prepared there is no config,
     so derive the same ``<family name>-<model>`` id setup.py writes from strata.ini and the
-    family tables. That lets inject-strata-model.sh list every profile, not just the ones
+    family tables. That lets inject-model.sh list every profile, not just the ones
     that happen to be installed.
     """
     config = active_config(pairs)
@@ -605,7 +605,7 @@ def config_flag(config: Path, flag: str) -> str | None:
     return flag_value(parse_args([str(a) for a in args]), flag)
 
 
-#: the keys `strata-run.py --print <key>` answers for, and where each one comes from
+#: the keys `run.py --print <key>` answers for, and where each one comes from
 PRINT_RESOLVERS = {
     "--port": resolve_port,
     "--context": resolve_context,
@@ -748,7 +748,7 @@ def setup_flags(setup: ModuleType) -> list[str]:
 
     setup.py builds that parser inside ``main()`` and there is no other way to see it, so
     ``parse_args`` is intercepted for one call: it records the parser and stops there. This
-    is what keeps a flag list (strata-help.py's, or the prepare-only one below) from drifting
+    is what keeps a flag list (help.py's, or the prepare-only one below) from drifting
     from the version of Strata this project packages.
     """
     import argparse
@@ -784,7 +784,7 @@ def setup_flags(setup: ModuleType) -> list[str]:
 def prepare_flags(setup: ModuleType) -> list[str]:
     """The flags setup.py reads only when it prepares a model: everything it accepts that is
     neither one of its start-path flags nor a one-shot command.  Changing one of these in
-    strata.ini is what makes scripts/strata-run.py re-prepare (``prepare_signature``)."""
+    strata.ini is what makes scripts/strata/run.py re-prepare (``prepare_signature``)."""
     return sorted(
         set(setup_flags(setup)) - START_FLAGS - COMMAND_FLAGS - {GGUF_DIR_FLAG}
     )
