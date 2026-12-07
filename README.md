@@ -38,20 +38,19 @@ pixi r pi-unsafe /path/to/workspace  # Just like regular pi, but managed by pixi
 pixi r stop-llamacpp
 ```
 
-## llama.cpp variants
+## Inference engine variants
 
 This project builds [llama.cpp](https://github.com/ggml-org/llama.cpp) by default.
 [BeeLLaMA.cpp](https://github.com/Anbeeld/beellama.cpp) is available as a commented-out
 variant in the recipes (`pixi-recipes/llama-cpp-*/recipe.yaml`); swap the
 active/commented `fork:` blocks to go back to upstream.
 
-There are eight pixi environments to choose from: four that compile llama.cpp from
-source, four that just unpack the pre-built binaries from upstream releases, and one that
-compiles Strata (read below).
+There are multiple pixi environments to choose from:
 
 | Environment              | Build            | Backend  | Linux x64 | Linux ARM | Windows x64 |
 | ------------------------ | ---------------- | -------- | --------- | --------- | ----------- |
 | `strata`                 | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
+| `maya`                   | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
 | `llamacpp-source-cpu`    | from sources     | CPU only | ✅        | ✅        | 🔴          |
 | `llamacpp-source-cuda`   | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
 | `llamacpp-source-vulkan` | from sources     | Vulkan   | ✅        | ✅        | 🔴          |
@@ -128,38 +127,68 @@ On Ubuntu 24.04, strata has been observed to cause random restarts in the whole 
 server. They are prevented by tweaking `systemd-oomd` through `pixi r install-oomd`
 (part of `pixi r install`).
 
+## Maya
+
+[Project Maya](https://github.com/mw00/project-maya) is very similar to Strata, but
+supports different models.
+
+Maya is configured by profiles in `maya.ini` and runs by default on port **8086**, so
+that it does not collide with llama-server (9931) or Strata (8082).
+
+```bash
+pixi install -e maya         # the app, the engine (compiled here) and the Python runtime
+pixi r install-maya Hy4      # fetch the model files, link them, build the pack, write the config
+pixi r start-maya Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
+pixi r restart-maya Hy4      # restart a named model
+pixi r stop-maya             # stop whichever profile is running
+pixi r maya-help Hy4         # every parameter you can put in that profile
+```
+
+All downloaded GGUF files are stored in `~/.cache/huggingface/hub` and are shared
+with llama.cpp. Everything else is stored transitorily inside `.pixi/env/maya`.
+
+Both pi launchers (`pi` and the unsandboxed `pi-unsafe`) add every profile in `maya.ini` to
+`~/.pi/agent/models.json` as models of the `maya` provider. An existing `maya` provider keeps
+its hand-edited base URL and model entries; only missing profile models are appended.
+
+Like Strata, Maya is exposed to `systemd-oomd`. `pixi r install-oomd` (part of `pixi r
+install`) prevents the issue.
+
 ## Models
 
 All models were carefully cherry-picked and tuned.
 
-Strata models are defined in `strata.ini`. You need to explicitly run `pixi r
-start-strata <model>` to start serving a model.
+Strata and Maya models are configured in `strata.ini` and `maya.ini` respectively. You
+need to explicitly run `pixi r start-strata <model>` / `pixi r start-maya <model>` to
+start serving a model with either engine. Llama.cpp models are defined in `models.ini`
+(llama-server's native preset format). They are served on demand after starting the
+router `pixi r start-llamacpp`.
 
-Llama.cpp models are defined in `models.ini` (llama-server's native preset format).
-They are served on demand after starting the router `pixi r start-llamacpp`.
-
-| Engine    | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
-| --------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Strata    | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,700 tok/s         | 61 tok/s           | ✅     |
-| Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
-| Strata    | Hy4-Flash          | ~3.2 | 139 GB    | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
-| Strata    | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 21.2 GiB<sup>3</sup> | 3,880 tok/s         | 230 tok/s          | ✅     |
-| llama.cpp | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
-| llama.cpp | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 21.1 GiB<sup>3</sup> | 1,074 tok/s         | 90 tok/s           | ✅     |
-| llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
-| llama.cpp | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
-| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
-| llama.cpp | MiniCPM5-15B-A2.5B | 4.86 | 8.5 GiB   | 512k q5/q4     | 18.1 GiB             | 5,631 tok/s         | 170 tok/s          | 🔴     |
-| llama.cpp | LFM3-1.7B          | 6.56 | 1.5 GiB   | 256k q8/q5     | 3.8 GiB              | 16,048 tok/s        | 239 tok/s          | 🔴     |
-| llama.cpp | LFM3-VL-2B         | 6.57 | 1.6 GiB   | 128k q8/q5     | 3.3 GiB              | 15,800 tok/s        | 238 tok/s          | ✅     |
-| llama.cpp | LFM2.5-230M        | 5.26 | 147 MiB   | 32k q8/q5      | 724 MiB              | 59,000 tok/s        | 600 tok/s          | 🔴     |
+| Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
+| --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
+| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 346 tok/s           | 25 tok/s           | ✅     |
+| Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
+| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | 🔴     |
+| Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,700 tok/s         | 61 tok/s           | ✅     |
+| llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
+| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 21.2 GiB<sup>3</sup> | 3,880 tok/s         | 230 tok/s          | ✅     |
+| llama.cpp             | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 21.1 GiB<sup>3</sup> | 1,074 tok/s         | 90 tok/s           | ✅     |
+| Strata                | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
+| llama.cpp             | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
+| llama.cpp             | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
+| llama.cpp             | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
+| llama.cpp             | MiniCPM5-15B-A2.5B | 4.86 | 8.5 GiB   | 512k q5/q4     | 18.1 GiB             | 5,631 tok/s         | 170 tok/s          | 🔴     |
+| llama.cpp             | LFM3-1.7B          | 6.56 | 1.5 GiB   | 256k q8/q5     | 3.8 GiB              | 16,048 tok/s        | 239 tok/s          | 🔴     |
+| llama.cpp             | LFM3-VL-2B         | 6.57 | 1.6 GiB   | 128k q8/q5     | 3.3 GiB              | 15,800 tok/s        | 238 tok/s          | ✅     |
+| llama.cpp             | LFM2.5-230M        | 5.26 | 147 MiB   | 32k q8/q5      | 724 MiB              | 59,000 tok/s        | 600 tok/s          | 🔴     |
 
 **Notes:**
 
 - <sup>1</sup>Process total measured by nvidia-smi on RTX 3090
-- <sup>2</sup> Measured with `pixi r llama-benchy` on RTX 3090 with [gpu-unlock](https://github.com/Zagitta/gpu-unlock).
-  Strata rows use llama-benchy-strata, which selects the tokenizer for the served model.
-- <sup>3</sup> Experts offloaded to host RAM; frequently used ones are cached on GPU
+- <sup>2</sup>Measured with `llama-benchy` on RTX 3090 with
+  [gpu-unlock](https://github.com/Zagitta/gpu-unlock).
+- <sup>3</sup>Experts offloaded to host RAM; frequently used ones are cached on GPU
+- <sup>4</sup>Needs llama.cpp patch (applied in `llamacpp-source-*` environments).
 
 ### Estimating model size and VRAM
 
@@ -458,9 +487,12 @@ server's `/v1/models` and the port off `strata.ini`, so it always measures whate
 actually loaded. It also picks the tokenizer that matches that model; pass `--tokenizer`
 after `--` to override it.
 
+`llama-benchy-maya` does the same for Maya and `maya.ini`.
+
 ```bash
 pixi r llama-benchy-strata
 pixi r llama-benchy-strata -- --pp 4096 8192 --runs 5   # anything after -- goes to llama-benchy
+pixi r llama-benchy-maya
 ```
 
 ### Model and KV cache quantization quality

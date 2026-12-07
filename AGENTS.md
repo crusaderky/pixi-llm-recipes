@@ -18,6 +18,7 @@ pixi.lock                    # generated; never hand-edit
 dprint.json lefthook.yml pyproject.toml   # lint config (`pixi r lint`)
 models.ini                   # llama-server multi-model preset (--models-preset)
 strata.ini                   # Strata's command line
+maya.ini                     # Project Maya model profiles
 perplexity.yaml              # sample config for scripts/perplexity.py
 chat-templates/              # Jinja chat templates referenced from models.ini
 perplexity/                  # archived KLD sweep outputs
@@ -30,10 +31,13 @@ scripts/
   start-llamacpp.sh stop-llamacpp.sh
   start-strata.sh stop-strata.sh strata-install.sh strata-run.py strata-help.py
   strata_common.py llama-benchy-strata.py
+  start-maya.sh stop-maya.sh restart-maya.sh install-maya.sh maya-run.py maya-help.py
+  maya_common.py llama-benchy-maya.py
   bwrap-pi.sh pi-unsafe.sh run-herdr.sh
   opendesign-bwrap.sh opendesign-unsafe.sh opendesign-help.sh
   smoke-opendesign.sh smoke-opendesign-sandbox.sh
-  inject-pi-extensions.sh inject-strata-model.sh inject-herdr-file-viewer.sh
+  inject-pi-extensions.sh inject-strata-model.sh inject-maya-model.sh
+  inject-herdr-file-viewer.sh
   install-bin.sh uninstall-bin.sh install-{apparmor,clipboard,file-viewer-renderers,
     git,memlock,oomd}.sh
   git-guards/                # git/gh PATH wrappers + hook farm
@@ -44,34 +48,36 @@ pixi-recipes/
   llama-cpp-source/    recipe.yaml variants.yaml build.sh patches/
   llama-cpp-binary/    recipe.yaml variants.yaml build.sh build.bat
   strata/              recipe.yaml build.sh   # app + engine + image encoder
+  maya/                recipe.yaml build.sh   # app tree + pinned llama.cpp source
   opendesign/          recipe.yaml build.sh   # daemon + static web UI
   pi-extensions/ pi-home/ herdr/ herdr-file-viewer/
 ```
 
 ## Features & Environments (`pixi.toml`)
 
-| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                        |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `start-llamacpp`, `perplexity`                                                                                           |
-| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llama-cpp` to one recipe + backend flag                                           | —                                                                                                                                                                                            |
-| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                            |
-| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                       |
-| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                            |
-| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                      |
-| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                            |
-| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                  |
-| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                         |
-| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `start-strata`, `stop-strata`, `restart-strata`, `strata-install`                                                                                                                            |
-| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `strata-help`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llama-cpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
-| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                 |
+| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                                             |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `start-llamacpp`, `perplexity`                                                                                                                |
+| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llama-cpp` to one recipe + backend flag                                           | —                                                                                                                                                                                                                 |
+| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                                 |
+| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                                            |
+| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                                 |
+| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                                           |
+| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                                 |
+| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                                       |
+| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                                              |
+| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `start-strata`, `stop-strata`, `restart-strata`, `strata-install`                                                                                                                                                 |
+| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `start-maya`, `stop-maya`, `restart-maya`, `install-maya`, `maya-help`                                                                                                                                            |
+| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `strata-help`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llama-cpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
+| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                                      |
 
 Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `agents` = `pi` +
 `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone
-`herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint` and `strata` are
-their features alone (`no-default-feature`). `strata-help` and `llama-benchy-strata` live
-in `pytools` so they do not trigger the Strata env's engine compile.
+`herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint`, `strata` and
+`maya` are their features alone (`no-default-feature`). `strata-help`, `llama-benchy-strata`
+and `llama-benchy-maya` live in `pytools` so they do not trigger an engine compile.
 
-Ports: llama-server 9931, Strata 8082 (from `strata.ini`). Root tasks present
+Ports: llama-server 9931, Strata 8082 (from `strata.ini`), Maya 8086 (from `maya.ini`). Root tasks present
 everywhere: `stop-llamacpp`, `restart-llamacpp`. Linux target tasks: `install-apparmor`, `install-bin`,
 `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`,
 `install-oomd`, `install` (all seven), `uninstall`.
@@ -317,6 +323,203 @@ Three settings are applied directly to the run config: `context` (`--max-context
 `MODEL_CARD_SAMPLING` as of Strata 0.1.45; request fields and Chat settings win, and
 `strata.ini` sets none. Generated run configs/log files live next to setup.py in
 `terminal/` and survive a relink but not a recreated env prefix.
+
+## Project Maya (`maya` env, `maya.ini`)
+
+[Project Maya](https://github.com/mw00/project-maya) runs GLM-5.3(-Flash), DeepSeek-V4.1-Flash,
+MiniMax-M3.1-Flash, Hy4-Flash, Inkling 2, Ling-3.2-air and Qwen4-35B-A3B on one consumer GPU
+plus RAM and an SSD, serving OpenAI/Anthropic/Responses APIs on
+`127.0.0.1:<port from maya.ini>` (8086). Same shape as Strata — profiles in a root ini file,
+one model at a time, files in the shared HF cache — with one structural difference: **every
+model family has its own C++/CUDA engine** (`maya`, `maya-ds4`, `maya-mm3`, `maya-hy4`,
+`maya-ik2`, `maya-ling`, `maya-qwen4moe`), and Maya's own `setup.py` compiles the one you
+start, against a llama.cpp commit it pins (`LLAMA_CPP_COMMIT`, currently
+`3cf03257f219afbe7334045ff7c6a06ac68c627d` — the commit the strata recipe already pins).
+
+**The recipe compiles the one engine it deploys, and the environment has no compiler.**
+`pixi-recipes/maya/` installs the app tree verbatim to `$PREFIX/opt/maya`, that llama.cpp
+source under `opt/maya/third_party/llama.cpp`, and `build/maya-hy4` — built with Maya's own
+CMake flags (`-DMAYA_ENABLE_CUDA=ON`, `-DMAYA_NATIVE_EXPERTS=ON`,
+`-DMAYA_GGML_DIR=<the vendored llama.cpp>`, `-DCUDAToolkit_ROOT=$PREFIX`) for
+`cuda_architectures` (context var, `MAYA_CUDA_ARCHITECTURES` env override, default `86`).
+`build.sh` writes Maya's own stamp, `build/MAYA-BUILD.json`: `src` = `setup.source_hash(
+ENGINE_SOURCES)`, `archs`, `targets: ["maya-hy4"]`, `lib_dirs` (`$PREFIX/lib64`,
+`targets/x86_64-linux/lib`, `$PREFIX/lib` — rattler-build rewrites the build prefix in that
+file). Object files are dropped: without a compiler they are dead weight. `run:` carries the
+CUDA _runtime_ only (`cuda-cudart`, `libcublas`, `libcurand`), no `cuda-nvcc`, no
+`gxx_linux-64`, no `cmake`/`ninja`. CUDA is the only backend packaged; the recipe skips
+aarch64.
+
+That single decision cascades, and these are the load-bearing bits of `scripts/maya-run.py`:
+
+- **Preparation is in-process, with three steps replaced.** Upstream's `maya.py --setup`
+  refuses to run without nvcc and g++, so `install-maya` imports the installed `maya.py` as a
+  module and swaps exactly what the package already did: `check_pc` (the GPU questions stay;
+  the toolkit/compiler ones cannot be answered and are not asked),
+  `tools_step` (no pip install — the env pins the packages — and the vendored llama.cpp
+  instead of a download) and `build_step` (no compile; it verifies `MAYA-BUILD.json`'s `src`
+  against the tree's source hash and the binary's presence, and `die`s on a mismatch). Then it
+  calls Maya's own `main()` with the profile's arguments plus `--setup --no-start`, so the GPU
+  choice, the VRAM fit, the drafting decision, the pack (`tools/hy4/pack_gguf.py`, pure
+  Python) and the run config are all upstream's. A start of an installed config needs none of
+  it: `refresh_engine` is a no-op while the source hash matches, so the recipe is never
+  bypassed silently. Adding a second family means compiling its target in `build.sh`
+  (`maya-ds4`, `maya-mm3`, …) and allowing it in the wrapper's `build_step`.
+- **No private Python environment.** `maya.py` re-executes itself through `maya.sh` when
+  `sys.prefix == sys.base_prefix`, which conda satisfies, and `maya.sh` would build a `.venv`
+  and pip-install Maya's dependencies unpinned. `MAYA_SH=1` — the marker `maya.sh` sets itself
+  — says the interpreter is already the right one, so the pixi packages are used and nothing is
+  installed.
+- **Files from the shared cache, symlinked into the environment.** For a family whose files
+  Maya publishes as a JSON manifest (`tools/hy4/download.json` today) the wrapper fetches them
+  at the pinned revision with `huggingface_hub` into `~/.cache/huggingface/hub` — the same
+  blobs `llama-server -hf` downloads — and symlinks them (relative targets), flattened and
+  under the names the manifest expects, into `$PREFIX/opt/maya/models/<size>/`, then hands
+  Maya's setup `--model-dir`. That folder is in the environment because nothing in it is a
+  download: the bytes stay in `~/.cache` and the pack Maya writes beside the links is derived
+  data, regenerated by `install-maya` after a `pixi clean` with no network. `MAYA_MODELS_DIR`
+  moves it; Maya's own default (`<app tree>/Maya-data/models`) is the same place. Other
+  families keep Maya's own downloader, pointed at that folder with `--models-dir`.
+- **Prepare vs start.** A profile whose run config exists and whose settings did not move is
+  started with `--config`; anything else is prepared first. The prepared signature (which
+  includes the model folder) is recorded per model in `$PREFIX/opt/maya/prepared/<model>.json`.
+  `port`, `host`, `api-key`, `gpus` are start-time (`START_FLAGS`); everything else re-prepares.
+  `--force-setup` ignores the record, `--no-prepare` refuses to prepare.
+- **`--model-dir` is a preparation flag, never a start one.** `maya.py`'s `choose_family()`
+  reads a `--model-dir` with no family flag as "DeepSeek's files": passing it alongside
+  `--config` makes a Hy4-Flash start walk into the `maya-ds4` setup. The wrapper adds it only
+  to the prepare call.
+- **The engine flags maya.py has no option for are written into the config.** `--kv`,
+  `--kv-streaming` and `--kv-resident` live in the run config's `args`, and Maya's setup
+  rewrites those from what it works out (its Hy4 keep list is `--tp`, `--main-gpu`,
+  `--cpu-threads`, `--profile`, `--draft`, `--draft-floor`, plus `--chunk`, `--reserve-gb`,
+  `--vram-experts` in the standard layout — never `--kv`), so a value written there by hand is
+  lost at the next prepare. `maya-run.py` writes them in after every prepare, from the profile
+  (`kv = q8`), which is why `CONFIG_FLAGS` are in the prepare signature even though maya.py
+  never sees them: dropping one from `maya.ini` has to drop it from the config too.
+- **No browser.** `maya.py` appends `--open` to its `serve/server.py` command whenever it finds
+  a display, and a start from a task is a background service. `maya-run.py` drops `DISPLAY` and
+  `WAYLAND_DISPLAY` from the environment the start inherits, so nothing opens a tab; the
+  dashboard is served either way (`"web_ui": false` would take the page away as well).
+
+### `maya.ini`
+
+Sections are profiles; `aliases` are names; selection and precedence are Strata's
+(precedence: command line after `--`, then `MAYA_*` env, then the profile; `MAYA_PROFILE`
+selects, `MAYA_INI` relocates the file). `start-maya`/`restart-maya` require a profile,
+`install-maya`/`maya-help` and the Pi launcher fall back to the first section. Keys are
+`maya.py` flags (`model`, `context`, `port`, `gpus`, `drafting`, `vram-reserve-mib`,
+`no-vision`, ...) — plus `kv`, `kv-streaming` and `kv-resident`, which are the engine's own
+options and go into the run config's `args` instead (`CONFIG_FLAGS`); one-shot commands
+(`--setup`, `--no-start`, `--bench`, `--check`, ...) and the flags the wrapper sets itself
+(`--backend`, `--model-dir`, `--models-dir`, `--llama-dir`, `--yes`, `--plain`) are refused in
+the file with an explanation.
+
+The one shipped profile is **Hy4-Flash · Maya-S**: `model = hy4-flash-maya-s`,
+`context = 262144`, `port = 8086`, `gpus = 0`, `drafting = dfly2`, `kv = q8`,
+`vram-reserve-mib = 2048`. Hy4's attention is a latent MLA cache, so 256K costs ~4.5 GB of
+VRAM in F16 rows (~17 KB a token) and ~2.5 GB in 8-bit ones (the sliding-window rings are
+another ~0.6 GB / ~0.35 GB). Maya's own setup measured Maya
+quants only up to 32K, so its recommendation stops there — 256K runs, and the engine reads the
+n-gram table from the SSD in both engines. `drafting = dfly2` takes the size's 0.9 GB DFly2
+drafter; the MTP block Maya prefers for Maya-S is another 7.5 GB of download (`drafting = mtp`).
+
+**Hy4-Flash's cache has two formats, neither of them 4-bit.** `maya-hy4 --kv` takes `auto`
+(F16 rows wherever the context fits in VRAM), `f16` and `q8` (the latent's 512 values as int8
+in blocks of 32 with an F16 scale, the rotated 64 in F16 — 672 bytes a row against 1152, the
+indexer's rows F16 against F32, the sliding-window rings too). `int8`, `k8v4` (int8 K +
+4-bit V) and `q4_0` are the GLM (`maya generate`) and Qwen engines' values: Hy4 has no 4-bit
+V, so neither int8/int4 nor int4/int4 exists for it. The rows' rounding costs nothing
+measurable (KL divergence 0.193 against F16's 0.200 on the 2048-token file, decode and prompt
+speed the same). **KV streaming** is `--kv-streaming auto` by default: the rows past
+`--kv-resident` (32768) move to pinned RAM and come back over PCIe as a token's indexer picks
+them, with `--kv-spill` for a drive when the RAM is short too. `auto` streams only where the
+context does not fit in VRAM otherwise, so with `kv = q8` at 256K nothing is streamed and every
+position stays resident; `HY4_KV_MORE=1` (opt-in) would also stream for more experts in VRAM,
+but not beside the DFly2 drafter — and `--kv-streaming on` itself switches the drafter off
+("the DFly2 drafter is off with KV streaming"). A fixed cache does not lend its unused room to
+experts; `HY4_KV_GROW=1` (opt-in, one GPU, no streaming) does that between answers, at the cost
+of the answers' last bits moving with the placement. The rest of the VRAM accounting on a
+3090 at 256K: the plan fills whatever the cache leaves with routed experts (~2.5 MB a blob;
+820 of 20992 in VRAM with F16 rows, 1886 with `q8`), and the 4888 MB "prompt buffers" are the
+4096-token chunk's staging (`--chunk`), not the cache.
+
+### Files, ports, state
+
+| What                                                               | Where                                                   |
+| ------------------------------------------------------------------ | ------------------------------------------------------- |
+| GGUF shards, n-gram table, drafter, mmproj                         | `~/.cache/huggingface/hub` (shared with `llama-server`) |
+| symlinks to them, under Maya's names, + Maya's pack                | `$PREFIX/opt/maya/models/<size>/`                       |
+| app tree, compiled engine (`build/maya-hy4`), run configs, `data/` | `$PREFIX/opt/maya/`                                     |
+| engine stamp (src hash, archs, targets, lib dirs)                  | `$PREFIX/opt/maya/build/MAYA-BUILD.json`                |
+| prepared signature per profile                                     | `$PREFIX/opt/maya/prepared/<model>.json`                |
+| server log                                                         | `maya.log` in the invoking directory                    |
+
+`models.ini`'s `[Hy4-Flash]` names the model the way llama.cpp downloads models —
+`hf = peasantsmith/Hy4-Flash-Maya-GGUF:Maya-S` — and that resolves to the same blobs Maya uses,
+not to a second copy. Three details make that work, and all three are load-bearing:
+
+- llama.cpp's `-hf` downloader (`common/hf-cache.cpp`) _is_ a Hugging Face cache: it honours
+  `LLAMA_CACHE` / `HF_HUB_CACHE` / `HF_HOME` / `XDG_CACHE_HOME` and defaults to
+  `~/.cache/huggingface/hub`, with `blobs/`, `snapshots/` and `refs/` — no `~/.cache/llama.cpp`
+  unless something older left one there. blobs are content-addressed (the xet layout nests them
+  under `blobs/<ab>/<sha>`), so a file whose bytes are already cached is not downloaded again.
+- The tag is matched as a whole filename token (`(^|[-./])TAG[.-]`) against `.gguf` model files,
+  so `Maya-S` selects `Maya-S/…-Maya-S-IQ2_S-00001-of-00002.gguf`, `get_split_files()` adds its
+  `…-00002-of-00002.gguf` sibling, and `Maya-XS/…` is left alone. That sibling has the same
+  content hash as the `Maya-XS` copy `download.json` names, so it is a snapshot symlink, not a
+  download — `llama-model-loader.cpp` requires it because `split.count = 2` and it derives the
+  sibling's name from shard 1.
+- `no-mmproj = true` is mandatory for this model: llama-server would otherwise fetch the mmproj
+  sidecar and mtmd then refuses it ("the hy_v4_flash projector needs a text model with M-RoPE
+  rope sections"), failing the whole load.
+
+`hf =` follows the repo's `refs/main`, so llama.cpp tracks the Hub while `maya.ini`/the wrapper
+pin `download.json`'s commit (`9d73294` when this was written); the pinned commit is a snapshot
+under the same blobs. Pointing `model =` at a path under `$PREFIX/opt/maya/models/…` instead
+would pin llama.cpp to Maya's revision — that is the trade, not a save: both name the same
+files.
+
+Both Pi launchers run `inject-maya-model.sh` beside the Strata injector: every profile
+becomes a model of the `maya` provider (`openai-completions`, reasoning on, images only when
+the profile does not set `no-vision`), with the id from the installed run config's
+`model_name` (or the family's default id before it is prepared). `llama-benchy-maya` reads the
+model id off the live server and picks the tokenizer for it, like `llama-benchy-strata`.
+
+`MAYA_UPDATE_CHECK=0` is set by the tasks: the dashboard's Update button would `git pull` into
+the cache copy of the app tree, and a version bump here is a recipe bump. `maya` is not in CI
+(118 GB of files and a CUDA compile per family). Starting Maya from inside the Pi sandbox
+unshares cgroups and caps its RAM detection, as with Strata — start it from the host when the
+expert tier matters.
+
+### What the Hy4-Flash deployment taught
+
+- **`maya.log`'s `engine` step is the disk-space check.** Maya's own free-space check runs
+  _before_ it looks at `--model-dir`'s files if the flag is missing; with it, the files'
+  116 GB count as present and only the pack (~1 GB) is new.
+- **The pack records absolute paths.** It lives inside the model folder
+  (`models/<size>/maya-hy4/`), which is why the model folder is part of the prepared
+  signature: move the environment and the pack is stale, not silently wrong. Rebuilding it is
+  `install-maya` (links from the cache, no download, one pack pass).
+- The Hub's `Maya-S/` folder holds **both** shards of this GGUF (`…-00001-of-00002.gguf` and
+  `…-00002-of-00002.gguf`, the n-gram table); `tools/hy4/download.json` names the `Maya-XS/`
+  copy of shard 2 because it is the one file every size shares. Same bytes, one blob — which is
+  why the wrapper fetches the shared copy rather than a per-size duplicate.
+- **llama.cpp's Hy4-Flash entry needs the fork's tag.** Upstream mid-2026 added a
+  `ggml_needs_scale` guard in `src/llama-model-loader.cpp` that _throws_ for a matmul weight of a
+  scale-needing type without a `<name>.scale` tensor. This model's `per_layer_token_embd` (the
+  63 GB Engram table, `f8_e4m3`, in Maya's quant and AngelSlim's Tencent Q4_K_M alike) has none,
+  and `hy-v4-flash.cpp` never applies one — it reads rows with `ggml_get_rows`. The source recipe
+  pins **`crusaderky/llama.cpp` tag `crusaderky-b13046`** — upstream `b13046` plus the fork's
+  branch: the perplexity collision measure and a commit that exempts `TENSOR_READ_LAZY` weights
+  from both throws (`create_tensor`, and `done_getting_tensors` through a name set `create_tensor`
+  fills — the loader's own `lazy.has()` is empty in the memory-fit pass and with lazy reading
+  off). Do not repoint this recipe at a plain mainline tag: `[Hy4-Flash]` would stop loading. The
+  **binary** recipes download upstream release assets, which carry the guard and no exemption, so
+  they cannot load this GGUF at all. The cache is MLA (one latent a position), so
+  `cache-type-k` and `cache-type-v` must be equal — llama.cpp refuses `q5_0`/`q4_0` for this
+  model. And `no-mmproj = true` is required (see above): the vision tower this set ships is one
+  mtmd refuses, and attaching it fails the load.
 
 ## OpenDesign (`design` env, `pixi-recipes/opendesign/`)
 
@@ -597,6 +800,15 @@ pixi run start-strata
 pixi run strata-install
 pixi run stop-strata
 pixi r strata-help
+
+# Maya (one engine per model family, compiled on the first start)
+pixi install -e maya
+pixi r install-maya Hy4                  # fetch the files, compile maya-hy4, write the config
+pixi r start-maya Hy4                    # serve on :8086 (also prepares on a first start)
+pixi r restart-maya Hy4
+pixi r stop-maya
+pixi r maya-help Hy4
+pixi run llama-benchy-maya
 
 # Agents. Exactly one positional arg (workspace, `-` = temp dir); flags go after `--`.
 pixi run pi /path/to/workspace

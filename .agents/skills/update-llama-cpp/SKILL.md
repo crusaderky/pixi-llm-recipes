@@ -16,6 +16,15 @@ assets (currently source `b12635`, binary `b12633`). The source `source:` block
 interpolates `${{ fork }}` / `${{ version }}`; the binary recipe also interpolates
 `asset_prefix` (`llama` for mainline, `beellama` for beellama). There is no commit-SHA field.
 
+**The active fork tag carries commits the recipe depends on.** `crusaderky-b13046` is upstream
+`b13046` plus the fork's `crusaderky` branch: the llama-perplexity collision probability measure
+and the exemption that lets `models.ini`'s `[Hy4-Flash]` load its Engram table (f8_e4m3, no
+`.scale`, which the graph never scales). A bump therefore means: fetch upstream's new tag into
+`../llama.cpp`, rebase the `crusaderky` branch onto it there, push the branch, tag it
+`crusaderky-<upstream tag>`, push the tag, and only then change `version:` here. Pointing this
+recipe at a plain mainline tag makes Hy4-Flash stop loading — check with
+`pixi r llama-benchy --model Hy4-Flash`.
+
 **Guardrails — violating any item means STOP, not update:**
 
 > ⚠ **Never change `fork:` or `asset_prefix` in this skill.** They are deliberate choices.

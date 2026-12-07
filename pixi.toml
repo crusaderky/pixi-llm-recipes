@@ -223,6 +223,31 @@ restart-strata = { cmd = "bash scripts/restart-strata.sh", env = { STRATA_PREFIL
 strata-install = "bash scripts/strata-install.sh"
 strata-help = "python scripts/strata-help.py"
 
+# Project Maya: one CUDA/C++ engine per model family. The recipe compiles the one this project
+# deploys -- Hy4-Flash's `maya-hy4` -- so the environment carries no compiler: install-maya
+# downloads the model files into the shared Hugging Face cache, symlinks them where Maya wants
+# them, and writes the pack and the run config; start-maya serves it. CUDA is the only backend
+# packaged (Maya also has HIP, Metal and Intel paths).
+[feature.maya]
+platforms = ["linux-64-glibc234"]
+
+[feature.maya.dependencies]
+maya = { path = "pixi-recipes/maya" }
+# scripts/maya-run.py fetches a profile's files into ~/.cache/huggingface/hub -- the same blobs
+# `llama-server -hf` downloads -- and hard-links them where Maya expects them.
+huggingface_hub = "*"
+# start-maya.sh polls Maya's /health with it
+curl = "*"
+
+[feature.maya.tasks]
+# MAYA_UPDATE_CHECK=0: the dashboard's Update button would git-pull into the cache copy of the
+# app tree; a version bump here is a recipe bump.
+start-maya = { cmd = "bash scripts/start-maya.sh", env = { MAYA_UPDATE_CHECK = "0" } }
+stop-maya = "bash scripts/stop-maya.sh"
+restart-maya = { cmd = "bash scripts/restart-maya.sh", env = { MAYA_UPDATE_CHECK = "0" } }
+install-maya = { cmd = "bash scripts/install-maya.sh", env = { MAYA_UPDATE_CHECK = "0" } }
+maya-help = "python scripts/maya-help.py"
+
 [feature.pytools.dependencies]
 python = "=3.14"
 huggingface_hub = "*"
@@ -245,6 +270,9 @@ llama-benchy = ">=0.4.0"
 [feature.pytools.tasks]
 llama-benchy = "python scripts/llama-benchy.py --base-url http://localhost:9931/v1 --no-cache --runs 7 --pp 8192 --tg 128"
 llama-benchy-strata = "python scripts/llama-benchy-strata.py"
+# Maya is not in this environment (its engine build has no business there), so the benchmark
+# wrapper reads maya.ini and the live server only: no import of Mayas own code.
+llama-benchy-maya = "python scripts/llama-benchy-maya.py"
 hf = "hf"
 context-bench = "python sample-data/context-bench/run_benchmark.py"
 aggregate-context-bench = "python sample-data/context-bench/aggregate_benchmark_results.py"
@@ -282,6 +310,9 @@ llamacpp-binary-cuda = ["llamacpp", "llamacpp-binary-cuda"]
 llamacpp-binary-rocm = ["llamacpp", "llamacpp-binary-rocm"]
 llamacpp-binary-vulkan = ["llamacpp", "llamacpp-binary-vulkan"]
 strata = { features = ["strata"] }
+# Project Maya: its own environment, like strata -- several model profiles share it, each with
+# its own engine compiled on first start.
+maya = { features = ["maya"] }
 agents = ["pi", "pi-launcher", "sandbox", "git", "git-launcher", "herdr", "pytools"]
 # OpenDesign reuses the exact pi/sandbox/git dependencies (same Pi binary,
 # extensions, home, bubblewrap and git guards) plus the new recipe. No pytools

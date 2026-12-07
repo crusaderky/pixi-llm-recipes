@@ -13,3 +13,4 @@ logits.dat
 gguf_tensors.csv
 openrouter-reports/
 .pi-subagents
+maya.log

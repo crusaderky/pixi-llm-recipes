@@ -1,0 +1,96 @@
+context:
+  # Project Maya release to package (the git tag is v${version}).
+  version: "1.2.5"
+
+  # The llama.cpp commit Maya's setup.py pins (LLAMA_CPP_COMMIT) and builds every engine
+  # against. It is a second git source here because the recipe compiles `maya-hy4` against it
+  # and installs it under opt/maya/third_party/llama.cpp, so neither the build nor a later
+  # pack rebuild (the tokenizer comes from its gguf-py) ever downloads it. Keep the two in
+  # sync when bumping the version - build.sh refuses a mismatch.
+  llama_cpp_commit: "3cf03257f219afbe7334045ff7c6a06ac68c627d"
+
+  # The CUDA architectures the Hy4-Flash engine (`maya-hy4`) is compiled for at build
+  # time, semicolon- or comma-separated (86 = RTX 30 series, 120 = RTX 50). Another card
+  # needs e.g. `MAYA_CUDA_ARCHITECTURES=89,120 pixi install -e maya`: there is no compiler
+  # in the environment, so the engine cannot be rebuilt on the machine that runs it.
+  cuda_architectures: ${{ env.get("MAYA_CUDA_ARCHITECTURES", default="86") }}
+
+package:
+  name: maya
+  version: ${{ version }}
+
+source:
+  # Both sources land in <work>/<target_directory>; build.sh accepts either layout
+  # (rattler-build's SRC_DIR is the work dir for a multi-source recipe, but that has
+  # changed between versions).
+  - git: https://github.com/mw00/project-maya
+    tag: v${{ version }}
+    target_directory: maya
+  - git: https://github.com/ggml-org/llama.cpp
+    rev: ${{ llama_cpp_commit }}
+    target_directory: llama.cpp
+
+build:
+  number: 0
+  script:
+    file: build.sh
+    env:
+      LLAMA_COMMIT: ${{ llama_cpp_commit }}
+      MAYA_CUDA_ARCHITECTURES: ${{ cuda_architectures }}
+  skip:
+    - "not linux"
+    - "linux and aarch64" # the CUDA toolkit the runtime compiler comes from is x86-64 only
+
+requirements:
+  build:
+    - python # build.sh drives Maya's own setup.py helpers and CMake
+    - cmake
+    - ninja
+    - ${{ compiler('c') }}
+    - ${{ compiler('cxx') }}
+    - cuda-nvcc
+    - cuda-version =13.1
+  host:
+    - cuda-version =13.1
+    - cuda-cudart-dev
+    - libcublas-dev
+    - libcurand-dev
+  run:
+    # setup.py's PY_PACKAGES, resolved by conda instead of its pip step.
+    - python >=3.11
+    - numpy
+    - jinja2
+    - regex
+    - pyyaml
+    - tqdm
+    - requests
+    - pillow
+    - psutil
+    - jsonschema >=4.18,<5
+    # The CUDA *runtime* the engine links: no toolkit, no compiler, no CMake -- the engine in
+    # opt/maya/build/ is compiled by this recipe. 13.1 keeps sm_86 (RTX 30) and sm_120
+    # (RTX 50) in one toolkit; a Volta/Pascal card would need CUDA 12.x instead.
+    - cuda-version =13.1
+    - cuda-cudart
+    - libcublas
+    - libcurand
+
+about:
+  homepage: https://github.com/mw00/project-maya
+  repository: https://github.com/mw00/project-maya
+  license: MIT
+  license_file: maya/LICENSE
+  summary: GLM-5.3, DeepSeek-V4.1-Flash, MiniMax-M3.1, Hy4-Flash, Inkling 2, Ling-3.2 and Qwen4 on one GPU
+  description: |
+    Project Maya runs a family of very large mixture-of-experts models on one consumer GPU
+    (or several) plus system RAM and an SSD, keeping the experts a conversation uses on the
+    card and reading the rest from RAM or the model file, and serves them on 127.0.0.1 with
+    OpenAI-, Anthropic- and Responses-compatible APIs.
+
+    Every model family has its own C++/CUDA engine, compiled against llama.cpp at the commit
+    setup.py pins. This package installs the app tree, that llama.cpp source, and the engine of
+    the family it packages -- Hy4-Flash (`maya-hy4`) -- compiled here for the architectures in
+    `cuda_architectures`. The environment therefore carries no compiler: scripts/maya-run.py
+    drives Maya's own setup with the engine step replaced by a check of this package's build.
+    The model files are not part of the package: they are fetched into the shared Hugging Face
+    cache, where llama-server finds the same blobs.
