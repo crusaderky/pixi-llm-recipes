@@ -31,8 +31,8 @@ from pathlib import Path
 # ``llama_benchy_book`` lives one level up, in ``scripts/``.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common import flag_value, installed_ports, resolve_port, strata_args  # noqa: E402
-from llama_benchy_book import seed_book_cache  # noqa: E402
+from common import flag_value, installed_ports, resolve_port, strata_args
+from llama_benchy_book import seed_book_cache
 
 #: Qwen4 has its own tokenizer, in a subfolder of the model repo. llama-benchy accepts a
 #: local tokenizer.json path, so hand it the pinned file from the shared Hub cache.

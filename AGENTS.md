@@ -497,8 +497,10 @@ the profile does not set `no-vision`), with the id from the installed run config
 model id off the live server and picks the tokenizer for it, like `llama-benchy-strata`.
 
 `MAYA_UPDATE_CHECK=0` is set by the tasks: the dashboard's Update button would `git pull` into
-the cache copy of the app tree, and a version bump here is a recipe bump. `maya` is not in CI
-(118 GB of files and a CUDA compile per family). Starting Maya from inside the Pi sandbox
+the cache copy of the app tree, and a version bump here is a recipe bump. CI only compiles
+the engine (`maya.yml`: `pixi install -e maya`, then the `maya-hy4` binary, its stamp and its
+dynamic links); no model files are involved (118 GB per family stays out of reach). Starting
+Maya from inside the Pi sandbox
 unshares cgroups and caps its RAM detection, as with Strata — start it from the host when the
 expert tier matters.
 
@@ -667,7 +669,9 @@ namespace, binds and `--no-git` contract. `worktree: true` gets
 
 ### CI
 
-`.github/workflows/{lint,llamacpp,pi,opendesign}.yml`. Every Pi step has
+`.github/workflows/{lint,llamacpp,pi,opendesign,maya}.yml`. `maya.yml` builds the maya
+recipe so the `maya-hy4` CUDA engine compile is exercised (no GPU needed, 120-minute cap);
+the model files never enter CI. Every Pi step has
 `timeout-minutes: 10` as a backstop for turns that finish but leave an idle SSE socket
 open; `pi.yml` also caps the job at 30 minutes. The model is `LFM2.5-230M` (147 MB, fast
 on a cold runner); its tool calls are guesses, so `-nt` keeps pure-text steps honest and

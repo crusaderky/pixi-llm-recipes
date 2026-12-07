@@ -31,14 +31,14 @@ from pathlib import Path
 # ``llama_benchy_book`` lives one level up, in ``scripts/``.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from common import (  # noqa: E402
+from common import (
     flag_value,
     profiles,
     read_ini,
     select_profile,
     selected_profile,
 )
-from llama_benchy_book import seed_book_cache  # noqa: E402
+from llama_benchy_book import seed_book_cache
 
 #: what this project asks llama-benchy for: no prefix cache to hit, 7 runs, 128 generated
 #: tokens. Everything else is llama-benchy's own default. The tokenizer is added per model.
