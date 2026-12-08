@@ -1,18 +1,14 @@
 #!/bin/bash
 # Point pi at the local Strata server, idempotently.
 #
-# pi keeps OpenAI-compatible endpoints in ~/.pi/agent/models.json (settings.json is for
-# packages, tools and theme, and is left alone), and its openai-completions client reads
-# Strata's reasoning_content, so the thinking block renders as thinking. Both launchers
-# call this before starting pi: bwrap-pi.sh binds the host's models.json into the sandbox,
-# so the file edited here is what the sandboxed pi reads too.
+# pi keeps OpenAI-compatible endpoints in ~/.pi/agent/models.json, and bwrap-pi.sh binds the
+# host's file into the sandbox, so what is written here is what a sandboxed pi reads too.
 #
-# Strata runs one profile at a time, but switching profiles should not mean editing pi's
-# config: every section of strata.ini becomes a model of the `strata` provider. Port and
-# context come from that profile (STRATA_PORT etc. win for the active one), the model id
-# from its installed run config or, before install, from setup.py's family/model tables.
-# An existing `strata` provider keeps its hand-edited baseUrl and models; only the missing
-# profile models are appended.
+# Every section of strata.ini becomes a model of the `strata` provider, so switching
+# profiles does not mean editing pi's config. Port and context come from that profile
+# (STRATA_PORT etc. win for the active one), the model id from its installed run config or,
+# before install, from setup.py's family/model tables. An existing `strata` provider keeps
+# its hand-edited baseUrl and models; only the missing profile models are appended.
 
 set -o errexit
 set -o nounset
@@ -54,8 +50,8 @@ try:
             context = resolve_context(pairs)
             if not (port and context and str(context).isdigit()):
                 continue
-            # Without a Strata installation there is no family table to name the model;
-            # keep the old generic entry for the active profile.
+            # no Strata installation: no family table to name the model, so the active
+            # profile falls back to a generic entry
             model = resolve_model_name(pairs) or ("strata" if section == active else None)
         except SystemExit:
             continue
@@ -105,12 +101,13 @@ function modelEntry(profile) {
 
 let existing = models.providers.strata;
 if (existing) {
-  // hand-edited (or written when the port was different): only report a stale port
+  // hand-edited: only report a stale port
   const port = (existing.baseUrl ?? "").match(/:(\d+)/);
   if (port && port[1] !== activePort) {
     console.log(`strata: models.json still points at :${port[1]}, the installed config serves :${activePort}`);
   }
 } else {
+  // openai-completions: this client reads Strata's reasoning_content, so thinking renders as thinking
   existing = { baseUrl, api: "openai-completions", apiKey: "strata", models: [] };
   models.providers.strata = existing;
 }

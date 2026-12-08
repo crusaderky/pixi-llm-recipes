@@ -2,16 +2,15 @@ context:
   # Strata release to package (the git tag is v${version}).
   version: "0.2.26"
 
-  # The llama.cpp commit Strata's own setup.py pins (LLAMA_CPP_COMMIT) and builds its
-  # engine against. It is a second git source here because the runtime tools
-  # (gguf_reader, iq_pack, pack_index, the tokenizer builder) read GGUFs through that
-  # commit's gguf-py, and because setup.py would otherwise download the archive itself at
-  # the first start. Keep the two in sync when bumping the version.
+  # The llama.cpp commit Strata's own setup.py pins (LLAMA_CPP_COMMIT) and builds
+  # its engine against. It is a second git source because the runtime tools read
+  # GGUFs through that commit's gguf-py, and setup.py would otherwise download
+  # the archive itself at the first start. Keep in sync when bumping the version.
   llama_cpp_commit: "3cf03257f219afbe7334045ff7c6a06ac68c627d"
 
   # CUDA architectures the engine and the image encoder are compiled for
-  # (semicolon-separated CMake syntax). 86 = RTX 30 series.
-  # Another card may need e.g. `STRATA_CUDA_ARCHITECTURES=89,120 pixi install -e strata`
+  # (semicolon-separated CMake syntax). 86 = RTX 30 series; another card may
+  # need `STRATA_CUDA_ARCHITECTURES=89,120 pixi install -e strata`.
   cuda_architectures: ${{ env.get("STRATA_CUDA_ARCHITECTURES", default="86") }}
 
 package:
@@ -19,12 +18,7 @@ package:
   version: ${{ version }}
 
 source:
-  # Both sources land in <work>/<target_directory>; build.sh accepts either layout
-  # (rattler-build's SRC_DIR is the work dir for a multi-source recipe, but that has
-  # changed between versions).
-  # setup.py is copied verbatim: 0.2.11 carries the Unsloth v3.1 sizes (UD-IQ1_M … UD-IQ4_XS-v31) in its own
-  # MODELS table, so the patch this recipe used to carry for them -- and for Gyro-L, which upstream never
-  # shipped -- is gone.
+  # Both sources land in <work>/<target_directory>; build.sh accepts either layout.
   - git: https://github.com/Niko1221/Strata
     tag: v${{ version }}
     target_directory: strata
@@ -39,12 +33,10 @@ build:
     env:
       CUDA_ARCHITECTURES: ${{ cuda_architectures }}
       LLAMA_COMMIT: ${{ llama_cpp_commit }}
-  # The engine and the image encoder link cuBLAS / cuRAND / cudart out of ${PREFIX}/lib
-  # from opt/strata/engine/, a directory no default RPATH covers, so rattler-build's DSO
-  # check reports them missing however the link was made. They are found at runtime the
-  # way the app already looks for them: BUILD.json records ${PREFIX}/lib as an engine
-  # library directory, which the server prepends to LD_LIBRARY_PATH when it starts the
-  # engine (and scripts/strata/start.sh sets the same path for anything run by hand).
+  # The engine links cuBLAS / cuRAND / cudart out of ${PREFIX}/lib from
+  # opt/strata/engine/, which no default RPATH covers, so rattler-build's DSO
+  # check reports them missing. At runtime BUILD.json records ${PREFIX}/lib as
+  # an engine library directory and the server prepends it to LD_LIBRARY_PATH.
   dynamic_linking:
     overlinking_behavior: ignore
   skip:
@@ -66,10 +58,8 @@ requirements:
     - libcublas-dev
     - libcurand-dev
   run:
-    # requirements.txt and requirements-monitor.txt, resolved by conda instead of setup.py's pip
-    # step (the wrapper scripts/strata/run.py replaces that step with a check that these are
-    # importable). cmake and ninja are upstream's requirements-build.txt since 0.2: kept here
-    # so the env can never be short of what setup.py looks for.
+    # requirements.txt and requirements-monitor.txt, resolved by conda instead
+    # of setup.py's pip step; scripts/strata/run.py checks these are importable.
     - python >=3.12
     - numpy
     - jinja2
@@ -82,13 +72,11 @@ requirements:
     - pillow
     - psutil
     - zstandard
-    # requirements-monitor.txt: the Terminal's screens (setup.py's runtime_packages() adds it
-    # to the check the wrapper makes instead of installing it)
+    # requirements-monitor.txt: the Terminal's screens
     - textual
-    # their dependencies. truststore is upstream's own (#3722): without it Strata falls back
-    # to certifi, so it is a run requirement rather than an optional nicety
+    # without truststore (upstream #3722) Strata falls back to certifi
     - truststore
-    # the CUDA libraries the engine links (the toolkit its build is pinned to)
+    # the CUDA libraries the engine links
     - cuda-version =13.1
     - cuda-cudart
     - libcublas
@@ -103,8 +91,8 @@ about:
   description: |
     Strata runs the Qwen3.8-Flash-Next mixture-of-experts model on one consumer GPU
     (12 GB of VRAM or more) plus system RAM, and serves it on 127.0.0.1 with OpenAI-,
-    Anthropic- and Responses-compatible APIs. The listening port belongs to whoever starts
-    it, not to this package.
+    Anthropic- and Responses-compatible APIs. The listening port belongs to whoever
+    starts it, not to this package.
 
     This package builds the C++/CUDA engine and the image encoder from the pinned
     release. The model files are not part of it: they are read from the Hugging Face

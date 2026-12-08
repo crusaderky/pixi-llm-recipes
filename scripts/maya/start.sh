@@ -7,9 +7,9 @@ set -o pipefail
 # alias), matched case-insensitively; only that model starts.
 #
 # The app tree, the engine the recipe compiled and the run configs live in the environment
-# ($CONDA_PREFIX/opt/maya); the model files are symlinks there into ~/.cache/huggingface/hub --
-# the same blobs llama-server -hf uses. So `pixi clean` or a recreated environment never costs
-# a download: `pixi r maya-install <profile>` puts the links, the pack and the config back.
+# ($CONDA_PREFIX/opt/maya); the model files are symlinks there into ~/.cache/huggingface/hub,
+# so `pixi clean` never costs a download: `pixi r maya-install <profile>` puts the links, the
+# pack and the config back.
 #
 # A profile's first start downloads its files (~117 GB for Hy4-Flash · Maya-S with its n-gram
 # table), links them and indexes them into a pack; `pixi run maya-install <profile>` does that
@@ -18,8 +18,8 @@ set -o pipefail
 # Maya listens on the port maya.ini says (`port`): llama-server owns 9931 and Strata 8082, so
 # these do not collide. A port someone else owns is refused rather than taken over.
 
-# --check-profile is internal to restart.sh; everything else is either this script's
-# model/port selector or an argument for maya.py.
+# --check-profile is internal to restart.sh; everything else is a selector of this script
+# or an argument for maya.py.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PORT=""
 PROFILE="${MAYA_PROFILE:-}"
@@ -64,16 +64,14 @@ if [[ -z "${PROFILE}" ]]; then
     echo "Use a maya.ini section or alias, e.g. Hy4; matching ignores case." >&2
     exit 2
 fi
-# Resolve the name/alias before a restart stops anything or a port check starts a server.
-# run.py matches case-insensitively and lists the known names on a miss.
+# Resolve the name before a restart stops anything. run.py lists the known names on a miss.
 python "${SCRIPT_DIR}/run.py" --print model > /dev/null
 if [[ "${CHECK_ONLY}" == 1 ]]; then
     exit 0
 fi
 
-# --port here, then MAYA_PORT, then the profile -- the same order scripts/maya/run.py
-# applies. The wrapper is asked rather than a number written here, so the health check below
-# polls the port Maya is about to listen on.
+# --port here, then MAYA_PORT, then the profile, as scripts/maya/run.py applies them.
+# Asking the wrapper keeps the health check below on the port Maya is about to listen on.
 if [[ -z "${PORT}" ]]; then
     PORT="${MAYA_PORT:-$(python "${SCRIPT_DIR}/run.py" --print port 2> /dev/null || true)}"
 fi

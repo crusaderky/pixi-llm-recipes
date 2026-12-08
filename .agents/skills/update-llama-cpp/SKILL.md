@@ -1,6 +1,6 @@
 ---
 name: update-llama-cpp
-description: Update both llama-cpp conda recipes (source + binary) to the newest usable release of whatever fork each one pins. The source recipe follows the newest git tag; the binary recipe follows the newest tag that actually publishes release assets. Advances the active `version:` and any commented-out mainline `bNNNN` reference pin; use when the user wants to bump llama-cpp to a newer version.
+description: Update both llama-cpp conda recipes (source + binary) to the newest usable release of whatever fork each one pins. The source recipe follows the newest git tag; the binary recipe the newest tag that publishes release assets. Use when asked to bump llama-cpp to a newer version.
 compatibility: Uses `scripts/llama-cpp-changelog.py`, which works from a local commits-only clone cached at `~/.cache/llama-cpp-changelog/<owner>-<repo>.git`. No `gh` CLI or token needed; the PR section is skipped without GitHub auth.
 allowed-tools: Bash Read Edit
 ---
@@ -9,10 +9,7 @@ allowed-tools: Bash Read Edit
 
 `pixi-recipes/llama-cpp-source/recipe.yaml` and `pixi-recipes/llama-cpp-binary/recipe.yaml`
 each carry several `fork:` / `version:` pairs in their `context:` block, with exactly one
-uncommented. The commented ones are reference variants. Both recipes currently pin
-`ggml-org/llama.cpp` as the active fork, with beellama and the personal patch fork kept as
-comments; they can pin different `version:` values because the binary recipe needs release
-assets (currently source `b12635`, binary `b12633`). The source `source:` block
+uncommented; the commented ones are reference variants. The source `source:` block
 interpolates `${{ fork }}` / `${{ version }}`; the binary recipe also interpolates
 `asset_prefix` (`llama` for mainline, `beellama` for beellama). There is no commit-SHA field.
 
@@ -27,19 +24,17 @@ recipe at a plain mainline tag makes Hy4-Flash stop loading — check with
 
 **Guardrails — violating any item means STOP, not update:**
 
-> ⚠ **Never change `fork:` or `asset_prefix` in this skill.** They are deliberate choices.
-> Switching forks is a separate, explicit user request; a version bump only edits `version:`
-> strings. Each recipe may pin its own fork; leave both pins as they are.
+> ⚠ **Never change `fork:` or `asset_prefix` in this skill.** Switching forks is a separate,
+> explicit user request; a version bump only edits `version:` strings. Each recipe may pin
+> its own fork; leave both pins as they are.
 
 > ⚠ **Use git tags, never branches.** `version:` must be an exact name returned under
 > `refs/tags/` by `git ls-remote --tags --refs`. A branch named `v0.4.7` is not a pin.
-> Do not use `git ls-remote --heads`, release page titles, or guessed tag names.
 
 > ⚠ **Binary pins need release assets, not just a tag.** `pixi-recipes/llama-cpp-binary`
-> downloads `ASSET_PREFIX-<version>-bin-*` archives from the tag's GitHub release. A tag
-> with no release (mainline often tags before publishing assets, and some tags never get
-> any) is unusable there even though `git ls-remote` lists it. Keep the binary pin at the
-> newest tag that has those assets; the source recipe is not subject to this check.
+> downloads `ASSET_PREFIX-<version>-bin-*` archives from the tag's GitHub release; a tag
+> with no release is unusable there even though `git ls-remote` lists it. Keep the binary
+> pin at the newest tag that has those assets; the source recipe is not subject to this check.
 
 > ⚠ **Never change the tag family/series.** Keep the current family when selecting a
 > replacement: `beellama-staging-v0.5.0-r3` advances only to another `-rN` of the same
@@ -53,7 +48,7 @@ recipe at a plain mainline tag makes Hy4-Flash stop loading — check with
 
 > ⚠ **Verify every current and candidate tag** exists under `refs/tags/` on that exact
 > fork. If the current value is not a tag, or a candidate cannot be verified, stop and
-> report the ambiguity; do not repair it by guessing.
+> report the ambiguity.
 
 ## Phase 1 — fetch latest versions
 
@@ -89,16 +84,15 @@ git ls-remote --tags --refs "https://github.com/${FORK}.git" \
 
 A 404 from `/releases/tags/<tag>` means that tag has no release at all; skip it. If the API
 is rate-limited, use `gh api "repos/${FORK}/releases/tags/${tag}"` when authenticated, or
-check a few candidates directly with `curl -sIL` on the asset URL. Do **not** fall back to
-the newest tag with no assets — that is how the binary recipe got pinned to a tag whose
-binaries do not exist.
+check a few candidates directly with `curl -sIL` on the asset URL. Never fall back to the
+newest tag with no assets.
 
-Asset postfixes also drift between releases (upstream renamed the ROCm archive from
+Asset postfixes drift between releases (upstream renamed the ROCm archive from
 `ubuntu-rocm-7.2-x64` to `ubuntu-rocm-10.0-x64`). Compare the names in the release with the
 postfixes in `build.sh` / `build.bat`; a renamed or removed archive is an interface break to
 report, not a reason to move the version pin.
 
-Recognize these families before selecting anything:
+Tag families:
 
 - `bNNNN` — mainline llama.cpp build tags.
 - `beellama-staging-vMAJOR.MINOR.PATCH-rREV` — staging family; revisions are numeric.
@@ -142,7 +136,6 @@ Checklist before reporting completion:
 - [ ] commented mainline reference updated only when separate from the active pin
 - [ ] `pixi lock` run and `pixi r lint` clean
 
-Report each recipe's active version and its mainline reference (or "active = mainline").
-When nothing moved, say so explicitly, e.g. "no effective change — both recipes already
-pin their newest usable mainline tags; forks untouched." Include the binary asset check in
-the report even when the pin did not move.
+Report each recipe's active version and its mainline reference (or "active = mainline"),
+including the binary asset check even when the pin did not move. When nothing moved, say so
+explicitly.

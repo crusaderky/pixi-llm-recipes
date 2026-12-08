@@ -1,19 +1,16 @@
 context:
   # OpenDesign stable release to package. The git tag is
   # `open-design-v${version}`; the repo's own package.json carries a lower
-  # marketing version (0.27.2 at this tag), so the tag is the source of truth.
-  # Bump through the update-opendesign skill, which also refreshes the source
-  # archive sha256 and revalidates the pnpm/Node constraints.
+  # marketing version, so the tag is the source of truth. Bump through the
+  # update-opendesign skill.
   version: "0.27.3"
 
   # upstream_reported_version: "0.27.2"  # root package.json / /api/health at this tag.
-  # Recorded so the tag->version mapping is not re-derived on every bump: the conda
-  # `version` above is the git tag, this is what the running daemon reports. The
-  # update-opendesign skill moves both together.
+  # The conda `version` above is the git tag; this is what the running daemon
+  # reports. The update-opendesign skill moves both together.
 
-  # pnpm version pinned by the tag's root package.json `packageManager` field.
-  # The build must use this exact pnpm so `pnpm install --frozen-lockfile`
-  # accepts the committed pnpm-lock.yaml.
+  # Must equal the tag's root package.json `packageManager`, or
+  # `pnpm install --frozen-lockfile` rejects the committed pnpm-lock.yaml.
   pnpm_version: "10.33.2"
 
 package:
@@ -22,38 +19,34 @@ package:
 
 source:
   # The tag's source archive, never a floating `main`. SHA-256 is of the
-  # GitHub-generated tarball fetched at build time; re-derive on every bump.
+  # GitHub-generated tarball; re-derive on every bump.
   url: https://github.com/nexu-io/open-design/archive/refs/tags/open-design-v${{ version }}.tar.gz
   sha256: ecb976ba0c42e1e01c58d93d8844a7ba5ec6f12f6b6aa714c24574f008d295ed
-  # Extract into <work>/open-design so build.sh locates the repo root by a fixed
-  # name instead of scanning for the workspace manifest (mirrors the strata recipe).
+  # Fixed name, so build.sh locates the repo root without scanning.
   target_directory: open-design
 
 build:
   number: 0
   script:
-    # Extension-less: resolves to build.sh on Linux and build.bat on Windows,
-    # following the existing cross-platform recipe convention.
+    # Extension-less: build.sh on Linux, build.bat on Windows.
     file: build
   skip:
-    # Linux x86-64 is the only validated platform for the packaging spike.
+    # Linux x86-64 is the only validated platform.
     - "not (linux and x86_64)"
 
 requirements:
   build:
     # better-sqlite3 is compiled through node-gyp, which needs a C/C++
-    # toolchain, make and Python at build time.
+    # toolchain, make and Python.
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
     - make
     - python
-    # Node 24 (upstream `engines.node: "~24"`) and the pnpm the lockfile pins.
     - nodejs >=24,<25
     - pnpm ==${{ pnpm_version }}
   run:
-    # Only Node is required to run the packaged daemon. The compiled native
-    # modules link the C++ runtime, pulled in as a run-export of the cxx
-    # compiler; pnpm, Python, node-gyp and compilers are not runtime deps.
+    # Only Node is required to run the packaged daemon; the compiled native
+    # modules link the C++ runtime through the cxx compiler's run-export.
     - nodejs >=24,<25
 
 about:
@@ -71,6 +64,5 @@ about:
     ${PREFIX}/opt/opendesign. It does not build Electron, use Docker, or run
     `pnpm install` at runtime.
 
-    The agent is not part of this package: OpenDesign drives Pi, which comes
-    from the separate pi-coding-agent / pi-extensions / pi-home packages in the
-    `design` environment.
+    The agent is not part of this package: OpenDesign drives Pi, which comes from
+    the separate pi-coding-agent / pi-extensions / pi-home packages.

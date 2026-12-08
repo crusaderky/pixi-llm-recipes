@@ -1,79 +1,48 @@
 #!/usr/bin/env python3
 """Start Strata out of the conda package, with pixi owning the dependencies.
 
-The upstream installer (setup.py) assumes a plain ``./setup.sh`` checkout; several of the
-things it does there are replaced here:
+setup.py assumes a plain ``./setup.sh`` checkout. What this replaces:
 
-* **Its command line.** What Strata runs with is the selected profile of ``strata.ini`` in
-  the project root -- every key of it is an argument for setup.py, and ``pixi run
-  strata-help <profile>`` prints the whole flag list. A task names the profile positionally
-  (``pixi run strata-install QFN``); ``STRATA_PROFILE`` does the same for scripts that have
-  no argument. A command line after ``--`` and the ``STRATA_*`` variables override the
-  profile, in that order. Nothing here has an opinion about a model, a context or a VRAM
-  reserve: the file does.
-* **Dependencies.** Its step 3, and ``pip_cuda_libs()`` for a ready-made engine, run
-  ``python -m pip install <pinned wheels>`` into whichever interpreter is running -- a
-  ``.venv`` upstream, the conda prefix here. Installing into a conda prefix is the one
-  thing this integration must not do, so ``pip_install`` is replaced with a check that the
-  packages the recipe declares are importable. NVIDIA's wheels are not needed at all: the
-  CUDA libraries the engine links (cuBLAS, cuRAND, cudart) come from conda.
-* **The model files.** setup.py downloads every shard into ``<data-dir>/models``, with its
-  own ``.done`` marks -- a second 55-111 GB copy of files ``llama-server -hf`` already
-  keeps in the Hub cache. They are fetched into ``~/.cache/huggingface/hub`` instead
-  (huggingface_hub, at the revision setup.py pins) and handed over through ``--gguf-dir``
-  as a folder of symlinks, so llamacpp and Strata read the same blobs.
-* **Native .strata builds.** Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air ship complete
-  builds and, for Inkling's and Ling's vision, extra `.strata` files; setup.py downloads,
-  checks and places them itself under `<data-dir>/models`, with a shape engine of their own.
-  This wrapper must not hand
-  those families `--gguf-dir` (that would make setup.py treat the build as somebody else's
-  local GGUFs), and watches their files and engine component so a deleted build or an env
-  that kept components elsewhere re-prepares once.
-* **The MTP draft layer's build inputs.** setup.py keeps the ~5 GB of checkpoint tensors it
-  range-reads (its own ``tensors`` folder) and the GGUF packed from them, beside the ``rt/``
-  folder the engine actually loads. Neither is read again -- ``rt/experts.bin`` going missing
-  is setup.py's only reason to rebuild the layer, and it re-fetches the tensors then -- so
-  they are checked against the pinned SHA256s (upstream's #327 check) and deleted once the
-  layer is built. ``keep-mtp-inputs`` in strata.ini (or ``STRATA_KEEP_MTP_INPUTS=1``) keeps
-  them.
-* **The DFlash2 drafter.** setup.py fetches the MTP layer but leaves the alternative drafter
-  to the Terminal's ``strata drafting fetch`` -- a subcommand of a CLI this recipe does not
-  package -- so ``drafter = dflash2`` prepared a model with no drafter on disk at all and it
-  started with "DFlash2 ... no drafter is downloaded" in its log. The pack, its draft
-  vocabulary and the smaller Q4_0 selector this engine reads are downloaded here instead
-  (``drafting_fetch``), on ``strata-install`` and on a start, once: the pinned SHA-256 is
-  checked and an interrupted download resumes.
-* **The compile at the first start.** setup.py compiles the engine itself when the one it
-  finds does not match the sources it hashes (``ENGINE_SOURCES``), installing NVIDIA's CUDA
-  Toolkit with apt and sudo when there is no ``nvcc`` -- the recipe compiles it here, and
-  the runtime env has the CUDA libraries but no compiler. ``install_build_tools`` is replaced
-  with the message that says so, so a mismatch can never reach a password prompt (see below).
+* **Its command line.** The selected profile of ``strata.ini`` is the command line; a task
+  names the profile positionally or through ``STRATA_PROFILE``, and a command line after
+  ``--`` plus the ``STRATA_*`` variables override it, in that order.
+* **Dependencies.** ``pip_install`` becomes a check that the recipe's packages are
+  importable: installing into a conda prefix is the one thing this integration must not do.
+  The CUDA libraries the engine links come from conda, so NVIDIA's wheels are not needed.
+* **The model files.** Fetched into ``~/.cache/huggingface/hub`` at the revision setup.py
+  pins and handed over as ``--gguf-dir``, a folder of symlinks, so llama.cpp and Strata read
+  the same blobs. Never passed to a native family (Inkling-2-Mini, Hy4-Flash, Ling-3.2-Air):
+  setup.py downloads and verifies those ``.strata`` builds itself, and their files and engine
+  component are watched so a deleted build re-prepares once.
+* **The MTP build inputs.** ``tensors/`` and the GGUF packed from it (~5 GB) are checked
+  against the pinned SHA256s and deleted once ``rt/`` exists; setup.py re-fetches them if it
+  ever rebuilds the layer. ``keep-mtp-inputs`` in strata.ini keeps them.
+* **The DFlash2 drafter.** setup.py leaves it to ``strata drafting fetch``, a subcommand of a
+  CLI this recipe does not package, so ``drafter = dflash2`` prepared a model with no drafter.
+  It is fetched here, on ``strata-install`` and on a start.
+* **The compile.** The recipe compiles the engine and the runtime env carries no compiler,
+  so ``install_build_tools`` fails instead of reaching setup.py's sudo prompt.
 
-Everything else stays setup.py's: the expert pack, the MTP draft layer, the run config.
-The data -- the pack, the MTP layer, the preparation records -- lives under
-``~/.cache/strata-data``, shared by every Strata env; only the run configs stay under
-``$CONDA_PREFIX/opt/strata/terminal`` (0.2.16's app tree). Strata's other per-user
-folders are redirected under the prefix: settings (``XDG_CONFIG_HOME``), engine
-components (``XDG_DATA_HOME``) and runtime records (``XDG_STATE_HOME``).
+Sampling is not this wrapper's: ``serve/server.py`` applies the model card's own
+``MODEL_CARD_SAMPLING``, so a sampling key in strata.ini does nothing.
+
+The expert pack, the MTP draft layer and the run config stay setup.py's. Data lives under
+``~/.cache/strata-data``, shared by every Strata env; run configs stay under
+``$CONDA_PREFIX/opt/strata/terminal``. Strata's other per-user folders are redirected under
+the prefix (``XDG_CONFIG_HOME``, ``XDG_DATA_HOME``, ``XDG_STATE_HOME``).
 
     python scripts/strata/run.py               # prepare if needed, then start the profile
     python scripts/strata/run.py --no-start    # prepare only, do not start
-    python scripts/strata/run.py --print port         # the port strata.ini says, nothing else
+    python scripts/strata/run.py --print port  # the port strata.ini says, nothing else
     pixi run strata-start QFN -- --calibrate   # anything unknown is forwarded to setup.py
-    pixi run strata-install -- --keep-mtp-inputs
 
 setup.py's start path hands its run config's engine arguments to the engine verbatim, so a
-flag read only by its setup path (``--kv``, ``--parallel``, ``--vision``, ...) does nothing on
-a start. The part of the command line it only reads when preparing is recorded in
-``<data-dir>/strata-prepared.json``, and a change to it in strata.ini re-prepares the model
-once instead of being silently ignored. Two keys the wrapper applies to the run config
-itself, so strata.ini can change them without that: ``context`` rewrites ``--max-context``
-before every start, and ``drafter`` writes the config's ``drafting`` key -- setup.py only
-reads ``--drafter`` to decide what to download, and the server's ``auto`` (what a config
-without the key means) swaps DFlash2 for the MTP as soon as ``parallel`` asks for more than
-one request slot, so a named DFlash2 has to be written down.
-Sampling is not this wrapper's at all: serve/server.py applies the model card's own recommended
-set (``MODEL_CARD_SAMPLING``) to a request that names none.
+flag read only by its setup path does nothing on a start. The part of the command line it
+reads only when preparing is recorded per model under ``<data-dir>/prepared/<tag>.json``,
+and a change to it in strata.ini re-prepares once. ``context`` and ``drafter`` are applied
+to the run config itself instead, so strata.ini can change them without that: setup.py reads
+``--drafter`` only to decide what to download, and the server's ``auto`` (a config without
+the key) swaps DFlash2 for the MTP as soon as ``parallel`` asks for more than one slot.
 """
 
 from __future__ import annotations
@@ -119,22 +88,16 @@ RESOLVE_URL = re.compile(
     r"^(?P<endpoint>https?://[^/]+)/(?P<repo>[^/]+/[^/]+)/resolve/"
     r"(?P<revision>[0-9a-f]{40})/(?P<path>.+)$"
 )
-#: The MTP draft layer's build inputs: the 31 raw tensors `tools/mtp_fetch.py` range-reads out
-#: of the 360 GB BF16 checkpoint (~5 GB) and the GGUF `tools/mtp_pack.py` made of them. The
-#: engine loads neither -- `--mtp` takes the `rt/` folder `tools/mtp_rt.py` writes -- and
-#: setup.py's one reason to rebuild them is `rt/experts.bin` going missing, which re-fetches
-#: the raw tensors anyway. `verify` makes the raw tensors worth their keep (#327: a mirror
-#: that ignores Range returns the shard's start, and nothing else would catch it).
+#: The MTP draft layer's build inputs: the raw tensors `tools/mtp_fetch.py` range-reads out
+#: of the BF16 checkpoint (~5 GB) and the GGUF `tools/mtp_pack.py` packs from them. The
+#: engine loads neither -- `--mtp` takes the `rt/` folder `tools/mtp_rt.py` writes.
 MTP_INPUTS = ("tensors", "mtp-q2_0.gguf")
 
 
 def redirect_writes(prefix: Path) -> None:
     """Keep the folders Strata derives from the environment inside this env's prefix.
 
-    setup.py and the server resolve the XDG variables when they use them: settings in
-    ``~/.config/strata``, engine components in ``~/.local/share/strata/components`` and
-    launch/runtime records in ``~/.local/state/strata``. Model files, packs and the Hub
-    cache stay in ``~/.cache``, where ``--data-dir`` and huggingface_hub already put them.
+    Model files, packs and the Hub cache stay in ``~/.cache``.
     """
     for name, folder in (
         ("XDG_CONFIG_HOME", ".config"),
@@ -146,7 +109,7 @@ def redirect_writes(prefix: Path) -> None:
 
 def applies(line: str) -> bool:
     """Is this requirement line meant for this platform?  requirements.txt carries
-    `colorama==4.0.6; sys_platform == "win32"`, which no Linux env will ever install."""
+    `colorama==4.0.6; sys_platform == "win32"`, which no Linux env installs."""
     if ";" not in line:
         return True
     try:
@@ -182,13 +145,8 @@ def replace_build_tools(setup: ModuleType) -> None:
     """setup.py's CUDA-toolkit step, replaced: this integration never compiles at runtime.
 
     ``build_engine`` reaches it the moment the installed engine does not match the sources
-    setup.py hashes, and its own answer is to install NVIDIA's toolkit -- ``sudo dpkg -i
-    /tmp/cuda-keyring.deb`` and ``sudo apt-get install cuda-toolkit-13-0`` -- after a "Install
-    them now? [y]" that blocks on the password when a terminal is on stdin (see
-    ``strata.log``). The engine comes from the recipe, so a mismatch is the packaging's
-    problem, not something to fix by installing a compiler: ``fail`` names it instead. The
-    start path catches the SystemExit and starts the installed engine, exactly as it did for
-    a compile that failed.
+    setup.py hashes, and its own answer is a sudo toolkit install behind a password prompt.
+    The start path catches the SystemExit and starts the installed engine.
     """
 
     def install_build_tools(gpu, yes):
@@ -203,10 +161,8 @@ def replace_build_tools(setup: ModuleType) -> None:
 
 
 def own_path_table(setup: ModuleType) -> dict:
-    """The families setup.py gives an engine path of their own: ``OWN_PATH_FAMILIES``, empty for
-    a setup.py that has none (0.1.43.1 and older).  ``PREVIEW_FAMILIES`` is upstream's own alias
-    for the same table, so either name is accepted.
-    """
+    """The families setup.py gives an engine path of their own.  ``PREVIEW_FAMILIES`` is
+    upstream's alias for the same table, so either name is accepted."""
     return (
         getattr(setup, "OWN_PATH_FAMILIES", None)
         or getattr(setup, "PREVIEW_FAMILIES", None)
@@ -221,14 +177,11 @@ def resolve_family(setup: ModuleType, family: str) -> str:
         sys.exit(f"family {family!r}: setup.py knows {', '.join(family_table(setup))}")
     family = known[family.lower()]
     if family in getattr(setup, "HY4_FAMILIES", {}):
-        # Like Inkling, Hy4-Flash ships .strata builds setup.py downloads and verifies itself;
-        # the wrapper only has to keep --gguf-dir away from its install path.
+        # a native build: setup.py downloads and verifies it itself
         return family
     if family_table(setup)[family].get("ready"):
-        # `nvfp4` (0.2.x): ready-made Strata packs from a third-party repository, not GGUF
-        # shards -- there is no <hf> or <file> to walk. This wrapper fetches the model files
-        # itself and hands setup.py a folder of symlinks (--gguf-dir), so a family with
-        # nothing to fetch has no path here. setup.py's own setup path would prepare it.
+        # ready-made Strata packs (`nvfp4`) from a third-party repository: no GGUF shards to
+        # fetch, so the --gguf-dir path this wrapper builds has nothing to walk
         sys.exit(
             f"family {family!r} ships ready-made Strata packs, not GGUF shards: this wrapper "
             "prepares the model files itself, and has no path for a pack it does not build"
@@ -239,17 +192,14 @@ def resolve_family(setup: ModuleType, family: str) -> str:
 def resolve_model(setup: ModuleType, family: str, model: str) -> str:
     """The quant, checked against the family that ships it.
 
-    A pack family lists its sizes in ``MODELS``, each with the ``families`` that ship it. An
-    own-path family is in ``MODELS`` not at all -- it carries its own ``models`` table (its
-    ``UD-Q4_K_XL`` is another repository's single file, not Unsloth's Flash-Next file of the
-    same name), which is what its own ``install_own_path`` reads.
+    A pack family lists its sizes in ``MODELS``; an own-path family carries its own
+    ``models`` table instead, which is what its ``install_own_path`` reads.
     """
     fam = family_table(setup)[family]
     table = fam.get("models") or setup.MODELS
     known = {name.lower(): name for name in table}
     if model.lower() not in known:
-        # only the family's own sizes: MODELS holds every family's (Q2_0 … Q8_0, the Gyro and NVFP4 files),
-        # and a message that lists them all reads as if the family shipped them
+        # MODELS holds every family's sizes; list only the ones this family ships
         offered = [
             name
             for name, meta in table.items()
@@ -270,12 +220,8 @@ def resolve_model(setup: ModuleType, family: str, model: str) -> str:
 def model_base(setup: ModuleType, fam: dict, model: str) -> str:
     """The Hugging Face folder this model's shards come from: setup.py's own ``model_hf``.
 
-    A family's ``hf`` names one revision of its repository (``HF_REVISIONS``), but a model can
-    name a revision of its own (``MODELS[...]["revision"]``: Unsloth's v3.1 files sit at a
-    commit its UD-Q4_K_XL does not) and its files on the Hub may carry a name of their own
-    rather than the catalog name (``MODELS[...]["quant"]``: `UD-IQ4_XS-v31` is the catalog
-    name of a file called UD-IQ4_XS). Both substitutions are setup.py's, so a family's
-    ``{q}`` template alone would fetch the wrong revision -- a 404 for every v3.1 size.
+    It applies a model's own ``revision`` and ``quant`` substitutions; a family's ``{q}``
+    template alone would fetch the wrong revision.
     """
     model_hf = getattr(setup, "model_hf", None)
     if model_hf is not None:
@@ -290,8 +236,7 @@ def qwen4_table(setup: ModuleType) -> dict:
 
 def qwen4_gguf_build(setup: ModuleType, family: str, model: str) -> bool:
     """Is this build Unsloth's GGUF, read from the shared Hub cache rather than downloaded
-    as a `.strata` file? Qwen4's other builds carry their own engine and files.
-    """
+    as a `.strata` file?"""
     infos = getattr(setup, "qwen4_family", None)
     return (
         family in qwen4_table(setup)
@@ -329,10 +274,9 @@ def qwen4_gguf_links(
 ) -> list[tuple[str, str]]:
     """(Hub URL, name under --gguf-dir) for Unsloth's Qwen4 GGUF build.
 
-    Upstream expects shard 1 and the shared PLE shard 2 beside each other, but shard 2 keeps
-    the default quant's name even for another quant. llama-server's `-hf <repo>:UD-IQ4_XS`
-    caches the same bytes under this quant's folder; point at that blob when it is there so
-    Strata reuses llama.cpp's download instead of making a second one.
+    Shard 2 keeps the default quant's folder even for another quant. llama-server's
+    `-hf <repo>:UD-IQ4_XS` caches the same bytes under this quant's folder; point at that
+    blob when it is there so Strata reuses llama.cpp's download.
     """
     infos = setup.qwen4_family
     files, remote = infos.gguf_files(model), infos.gguf_remote(model)
@@ -397,8 +341,8 @@ def snapshot(setup: ModuleType, repo: str, revision: str, path: str) -> Path:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         if revision == "main" or status != 404:
             raise
-        # What setup.py does with hf_unpinned(): a revision the repository no longer has
-        # falls back to its current files.
+        # a revision the repository no longer has falls back to its current files
+        # (what setup.py does with hf_unpinned())
         setup.warn(
             f"{repo}: revision {revision[:7]} is gone from the repository; taking its current file"
         )
@@ -419,12 +363,9 @@ def missing_model_files(
 ) -> list[str]:
     """The files the --gguf-dir folder should hold that are not there.
 
-    setup.py is handed that folder, never the Hub cache, and it records the paths in the run
-    config it leaves behind, so the server starts the engine with whatever they say. A pruned
-    Hub cache takes the blobs and leaves these symlinks dangling, and nothing repairs them on
-    a start -- the vision encoder then dies on the first picture with "failed to open GGUF
-    file". Only a preparation rewrites the folder, which is what naming a missing file here
-    forces. An empty list is one stat per file.
+    setup.py records these paths in the run config, so a pruned Hub cache leaves the
+    symlinks dangling and a start does not repair them (vision then dies with "failed to
+    open GGUF file"). Naming one here forces a preparation, which rewrites the folder.
     """
     where = gguf_dir_path(setup, family, model)
     missing = []
@@ -460,9 +401,6 @@ def gguf_dir(setup: ModuleType, family: str, model: str, vision: str) -> Path:
 def native_family(setup: ModuleType, family: str, model: str = "") -> ModuleType | None:
     """The setup.py helper of a family that installs its own .strata files, if any.
 
-    Inkling-2-Mini, Hy4-Flash, Ling-3.2-Air and Qwen4's .strata tiers carry their own
-    model/engine tables and a `files_of` that names the build, the shared files and (when
-    images are wanted) the vision shard. Ling also names its optional MTP sidecar.
     Qwen4's Unsloth GGUF builds are not native: they come from the shared Hub cache.
     """
     if qwen4_gguf_build(setup, family, model):
@@ -479,11 +417,10 @@ def native_family(setup: ModuleType, family: str, model: str = "") -> ModuleType
 
 
 def native_folder(data: Path, family: str) -> Path:
-    """Where setup.py's own installer puts a family's .strata files.
+    """Where setup.py's own installer puts a family's .strata files, beside the pack.
 
-    These builds are not GGUF shards in the Hub cache; setup.py downloads them, checks their
-    SHA-256 and leaves them beside the pack in the data dir, so the wrapper must not hand it
-    --gguf-dir (that would make it treat the model as someone else's local files).
+    setup.py downloads and SHA-256 checks them itself, so the wrapper must not hand it
+    --gguf-dir.
     """
     return data / "models" / family
 
@@ -493,8 +430,8 @@ def native_files(
 ) -> list[str]:
     """The .strata files setup.py downloads for this family, build and vision choice.
 
-    Only Ling-3.2-Air has an optional MTP sidecar; its `files_of` takes an `mtp` keyword,
-    while the other native families' third argument means something else entirely.
+    Only Ling-3.2-Air's `files_of` takes an `mtp` keyword; the other native families' third
+    argument means something else.
     """
     infos = native_family(setup, family)
     if infos is None:
@@ -525,10 +462,9 @@ def missing_native_files(
 def missing_shape_engine(setup: ModuleType, family: str, model: str = "") -> str | None:
     """Why this family's own engine component has to be fetched again.
 
-    setup.py fetches a shape engine (Inkling's ``strata-inkling``, a feed model's own
-    engine) only on its prepare path; the server never downloads one at start. The
-    component folder follows XDG_DATA_HOME, so a profile prepared in an env that kept
-    components in ~/.local/share has no engine in this env's redirected folder.
+    setup.py fetches a shape engine only on its prepare path. The component folder follows
+    XDG_DATA_HOME, so a profile prepared in an env that kept components in ~/.local/share
+    has no engine in this env's redirected folder.
     """
     from strata_control import engine_component, shape_engine
 
@@ -555,7 +491,8 @@ def dir_bytes(path: Path) -> int:
 
 
 def verify_mtp(setup: ModuleType, mtp: Path) -> bool:
-    """The fetched tensors against the checkpoint's SHA256 (setup.py's own #327 check)."""
+    """The fetched tensors against the checkpoint's SHA256 (setup.py's own #327 check, which
+    catches a mirror that ignores Range and returns the shard's start)."""
     done = subprocess.run(
         [
             sys.executable,
@@ -583,19 +520,13 @@ def fetch_dflash2(
 ) -> None:
     """The DFlash2 drafter, which no task of this project would otherwise download.
 
-    setup.py fetches the MTP draft layer as part of preparing a model and leaves DFlash2 to
-    ``strata drafting fetch``, a subcommand of a CLI this recipe does not package: a
-    ``drafter = dflash2`` install prepared with no drafter on disk and then served
-    "Drafting: off (no drafter is downloaded yet)". The pack, the draft vocabulary the engine
-    reads it with and the smaller Q4_0 selector this recipe's engine knows are fetched here
-    instead, on both paths (``strata-install`` and a start that had nothing to prepare).
+    Fetched on both paths (``strata-install`` and a start that had nothing to prepare):
     ``drafting_fetch.ensure`` keeps a pack that is already there, checks the pinned SHA-256
-    and resumes an interrupted download, so a second run costs one ``stat``.
+    and resumes an interrupted download.
 
     Only an explicit choice of DFlash2 fetches anything -- ``drafter = dflash2`` in
     strata.ini, or ``"drafting": "dflash2"`` in the run config (``pin_drafting`` keeps the
-    second in step with the first). ``auto`` keeps the MTP as its fallback and downloads
-    nothing; it says "the DFlash2 drafter isn't downloaded yet" and starts the MTP instead.
+    second in step with the first). ``auto`` downloads nothing and starts the MTP.
     """
     from strata_control import drafting, drafting_fetch
 
@@ -615,7 +546,6 @@ def fetch_dflash2(
         )
         return
 
-    # A MiB at a time is how `transfer` reports, so a tenth is what is worth printing.
     state = {"step": "", "tenth": -1}
 
     def report(step: str, done: int, total: int) -> None:
@@ -632,8 +562,7 @@ def fetch_dflash2(
         else:
             print(f"  {step}", flush=True)
 
-    # setup.py puts the binaries in ROOT/engine; since 0.2.16 its engine_dir() is the one
-    # that knows (ROOT moved to terminal/ while the sources moved one level up).
+    # since 0.2.16 engine_dir() knows where the binaries are (ROOT moved to terminal/)
     engine_dir = (
         setup.engine_dir()
         if hasattr(setup, "engine_dir")
@@ -663,7 +592,7 @@ def trim_mtp_inputs(setup: ModuleType, data: Path) -> None:
     rt = mtp / "rt"
     # dense.txt is written last in the MTP layer, as setup.py's own build checks do
     if not (rt / "experts.bin").exists() or not (rt / "dense.txt").exists():
-        return  # nothing built (a failed or an older data dir): leave it to setup.py
+        return  # nothing built: leave it to setup.py
     inputs = [mtp / name for name in MTP_INPUTS if (mtp / name).exists()]
     if not inputs:
         return
@@ -684,8 +613,7 @@ def trim_mtp_inputs(setup: ModuleType, data: Path) -> None:
 def main() -> int:
     cli = [a for a in sys.argv[1:] if a != "--"]
 
-    # start.sh asks this instead of carrying settings of its own, so a health check
-    # polls the port strata.ini is about to listen on
+    # start.sh's health check polls the port strata.ini is about to listen on
     if "--print" in cli:
         i = cli.index("--print")
         if i + 1 >= len(cli):
@@ -732,11 +660,10 @@ def main() -> int:
     family = resolve_family(setup, family)
     model = resolve_model(setup, family, model)
 
-    # The layout default, not a setting: data is a user cache, not env state, so a new
-    # prefix keeps its packs and model builds. An explicit --data-dir in strata.ini, the
-    # environment or the command line still wins.
-    # Passed on both paths -- setup.py's own default is `Strata-data` next to the app folder,
-    # and data_folder() moves model files between whatever it and the remembered one are.
+    # Data is a user cache, not env state, so a new prefix keeps its packs; an explicit
+    # --data-dir still wins.  Passed on both paths: setup.py's own default is `Strata-data`
+    # next to the app folder, and data_folder() moves model files between it and the
+    # remembered one.
     data = Path(
         flag_value(pairs, "--data-dir") or Path.home() / ".cache" / "strata-data"
     )
@@ -748,27 +675,24 @@ def main() -> int:
     ling = family in getattr(setup, "LING32_FAMILIES", {})
     native = native_family(setup, family, model) is not None
     tag = (fam["tag"] + model).lower()
-    # setup.py writes its run configs in home(), which is ROOT outside Control mode.
-    # Since 0.2.16 ROOT is the packaged terminal/ folder, not the app tree's top level.
+    # setup.py writes its run configs in ROOT, which since 0.2.16 is the packaged terminal/
+    # folder.
     config = Path(setup.ROOT) / f"strata-{tag}.json"
-    # Only decides whether the image encoder is fetched beside the shards. Without a
-    # `vision` in strata.ini the choice is setup.py's, and its recommended answer is the GPU
-    # encoder -- so fetching it is the assumption that cannot waste a later start.
+    # Without a `vision` in strata.ini the choice is setup.py's, and its recommendation is
+    # the GPU encoder.
     vision = flag_value(pairs, "--vision", "gpu")
     if fam.get("vision") is False and has_flag(pairs, "--vision"):
-        # An own-path family whose image encoder is not wired up yet: setup.py accepts the flag
-        # and says "images are not available with it yet", so dropping it here is the same
-        # answer given before the download instead of after it.
+        # an own-path family with no image encoder: setup.py says images are not available
+        # with it, so drop the flag before the download
         pairs = without(pairs, {"--vision"})
         vision = "no"
         setup.ok(
             f"images: {fam['title']} has no image encoder yet ({ini_path()}'s vision ignored)"
         )
 
-    # Inkling drafts with DSpark, Hy4-Flash with DFly2 and Ling with its own MTP sidecar;
-    # setup.py writes all three into the config itself and none is a --drafter choice this
-    # install path reads. Keep the profile's value for pin_drafting when it applies, but
-    # never hand it to setup.py.
+    # Inkling drafts with DSpark, Hy4-Flash with DFly2 and Ling with its own MTP sidecar:
+    # setup.py writes all three into the config itself, so the flag never reaches it.
+    # Inkling's value stays for pin_drafting.
     drafter = flag_value(pairs, "--drafter")
     if inkling and drafter:
         pairs = without(pairs, {"--drafter"})
@@ -787,16 +711,15 @@ def main() -> int:
     if inkling and kv_offload:
         pairs = without(pairs, {"--kv-offload"})
 
-    # Ling's MTP sidecar is optional; `mtp = off` in strata.ini means it is not downloaded,
-    # so a start must not insist on finding it in the data folder.
+    # `mtp = off` in strata.ini means Ling's sidecar is not downloaded, so a start must not
+    # insist on finding it.
     mtp = flag_value(pairs, "--mtp")
     want_mtp = None if not ling else (mtp or "").lower() != "off"
 
     signature = prepare_signature(pairs)
     if own and has_flag(pairs, "--vram-reserve-mib"):
-        # For a Flash-Next model the reserve is a start-path flag (setup.py rewrites it in the
-        # config). `install_own_path` instead translates it once into `--expert-vram`, so here
-        # it belongs to the preparation: changing it re-prepares, which re-derives that figure.
+        # for an own-path family the reserve belongs to the preparation: install_own_path
+        # translates it once into `--expert-vram`
         signature = sorted(
             signature
             + [["--vram-reserve-mib", flag_value(pairs, "--vram-reserve-mib") or ""]]
@@ -820,8 +743,8 @@ def main() -> int:
             else missing_model_files(setup, family, model, vision)
         )
         if lost:
-            # The run config points the engine at these files. A pruned Hub cache leaves the
-            # symlinks dangling; a deleted .strata build breaks the native path the same way.
+            # the run config points the engine at these files; a pruned Hub cache leaves the
+            # symlinks dangling
             reason = f"its model files are gone: {', '.join(lost)}"
         else:
             reason = missing_shape_engine(setup, family, model)
@@ -830,8 +753,7 @@ def main() -> int:
         print(f"  preparing the model: {reason}", flush=True)
         argv = [*data_dir, *render(without(pairs, {"--no-start"})), "--no-start"]
         if not native:
-            # A pack family reads GGUFs from the shared Hub cache. The native families'
-            # .strata files are downloaded and verified by setup.py into the data dir.
+            # a native family's .strata files are downloaded by setup.py itself
             argv += ["--gguf-dir", str(gguf_dir(setup, family, model, vision))]
         code = run_setup(setup, argv)
         if code:
@@ -840,16 +762,12 @@ def main() -> int:
         if not keep_mtp and not native:
             trim_mtp_inputs(setup, data)
 
-    # The drafter setup.py does not fetch, on both paths (`strata-install` as well as a
-    # start): a model prepared by an earlier run has to get its pack too (fetch_dflash2).
-    # Inkling's DSpark and Hy4-Flash's DFly2 are in their own builds, so the call returns
-    # without a download.
+    # On both paths: a model prepared by an earlier run needs its drafter pack too.
     fetch_dflash2(setup, pairs, data, config, family)
 
-    # setup.py's start path ignores --context (it reads the config verbatim), so the context
-    # strata.ini asks for is applied to the config itself.  Before the `--no-start` return as
-    # well: `pixi run strata-install` leaves a config that already says what strata.ini says,
-    # so the next start rewrites nothing.
+    # setup.py's start path ignores --context, so the context strata.ini asks for is applied
+    # to the config itself -- before the `--no-start` return as well, so an install leaves a
+    # config that already agrees.
     ctx = flag_value(pairs, "--context")
     if ctx and pin_context(config, ctx, "--ctx" if ling else "--max-context"):
         setup.ok(f"context: {ctx} tokens ({config.name})")
@@ -861,26 +779,23 @@ def main() -> int:
 
     # The drafter the same way: setup.py's `--drafter` only says whether the MTP layer is
     # fetched, and the server reads the choice from the config's own `drafting` key.  `auto`
-    # (what a config without the key means) is DFlash2 for a single request and the MTP once
-    # `parallel` asks for more than one slot, so a `drafter = dflash2` that was never written
-    # down would stop meaning DFlash2 at the second request slot.
+    # (what a config without the key means) is DFlash2 for one request and the MTP from the
+    # second slot on.
     if drafter and not (hy4 or ling) and pin_drafting(config, drafter.lower()):
         setup.ok(f"drafter: {drafter} ({config.name})")
 
     if no_start:
         return 0
 
-    # The VRAM reserve setup.py does read on a start -- but passing it rewrites the config,
-    # so a config that already agrees with strata.ini is left alone.
+    # Passing the reserve rewrites the config, so it is dropped when the config already
+    # agrees with strata.ini.
     start = without(pairs, WRAPPER_FLAGS | INSTALL_FLAGS)
     reserve = flag_value(pairs, "--vram-reserve-mib")
     if reserve and config_flag(config, "--vram-reserve-mib") == reserve:
         start = without(start, {"--vram-reserve-mib"})
     if own or ling:
-        # An own-path engine reads no `--vram-reserve-mib` at all (its arguments are
-        # `--expert-vram`, `--expert-slots`, `--hybrid-rows`, `--cpu-threads`) and logs
-        # "ignoring --vram-reserve-mib (not an option of this engine)" on every start that
-        # carries one. `install_own_path` already turned the reserve into that `--expert-vram`.
+        # an own-path engine has no `--vram-reserve-mib` option (install_own_path turned the
+        # reserve into `--expert-vram`) and logs that it ignores it on every start
         start = without(start, {"--vram-reserve-mib"})
 
     if not config.is_file():
@@ -889,14 +804,12 @@ def main() -> int:
             f"(there is no preparation for this profile in {ini_path()})"
         )
 
-    # setup.py's plain start picks the newest of all installed run configs. Several profiles
-    # live in this one env, so show it only this profile's config instead of touching files
-    # to make one newest: installing another model can never change which one starts.
+    # setup.py's plain start picks the newest installed config. Several profiles share this
+    # env, so hand it only this profile's: installing another model cannot change what starts.
     installed_configs = setup.installed_configs
     setup.installed_configs = lambda: [config]
-    # Let the server replace this process: the pid start.sh records is then the
-    # server's own, and SIGTERM lands in the code that answers the engine with QUIT --
-    # the same reason upstream sets this for docker stop.
+    # Let the server replace this process: the pid start.sh records is then the server's
+    # own, and SIGTERM lands in the code that answers the engine with QUIT.
     os.environ["STRATA_EXECV"] = "1"
     code = run_setup(setup, [*data_dir, *render(start)])
     setup.installed_configs = installed_configs

@@ -1,7 +1,5 @@
 #!/bin/bash
-# Print what this design environment ships and how to run it: the packaged
-# OpenDesign daemon and static UI, the Pi it drives, and the v1 support
-# boundary. Same spirit as `llama-help` and `strata-help`.
+# Print what the design environment ships and how to run it.
 set -o errexit
 set -o nounset
 

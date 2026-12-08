@@ -17,7 +17,7 @@ build:
   dynamic_linking:
     binary_relocation: false
   script:
-    # Extension-less: resolves to build.sh on Linux and build.bat on Windows
+    # Extension-less: build.sh on Linux, build.bat on Windows.
     file: build
     env:
       VERSION_STABLE: ${{ version_stable }}

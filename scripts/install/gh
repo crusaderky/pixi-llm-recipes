@@ -1,10 +1,6 @@
 #!/bin/bash
-# `gh` wrapper — run `gh` from anywhere.
-#
-# Installed to ~/.local/bin as a symlink to this script by `pixi r install`
-# so it always runs the source tree of this repo.
-#
-# All args are forwarded verbatim to gh.
+# `gh` wrapper: run `gh` from anywhere against this repo's source tree.
+# Installed to ~/.local/bin by `pixi r install`. Args are forwarded verbatim.
 set -o errexit
 set -o nounset
 

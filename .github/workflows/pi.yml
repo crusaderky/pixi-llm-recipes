@@ -5,10 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: ["*"]
-  workflow_dispatch: # allows you to trigger manually
+  workflow_dispatch:
 
-# When this workflow is queued, automatically cancel any previous running
-# or pending jobs from the same branch
+# Cancel previous runs of the same branch.
 concurrency:
   group: pi-${{ github.ref }}
   cancel-in-progress: true
@@ -21,9 +20,8 @@ jobs:
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # Every pi step below is bounded on its own; this is the backstop for the
-    # rest of the job. A step that wedges must fail in minutes, not at the
-    # runner's 6 h limit.
+    # Every pi step below is bounded on its own; this is the backstop for the rest
+    # of the job, which must fail in minutes rather than at the runner's 6 h limit.
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -47,19 +45,16 @@ jobs:
       - name: Cache downloaded models
         uses: actions/cache@v4
         with:
-          # llama-server resolves its download cache in this order
-          # (common/hf-cache.cpp): LLAMA_CACHE, HF_HUB_CACHE,
-          # HUGGINGFACE_HUB_CACHE, $HF_HOME/hub, $XDG_CACHE_HOME/huggingface/hub,
-          # then $HOME — %USERPROFILE% on Windows — under .cache/huggingface/hub.
-          # So ~ is the right prefix on all three runners, and hub/ is the part
-          # that holds the GGUF blobs (the rest is xet state and lock files).
+          # llama-server resolves its download cache through LLAMA_CACHE,
+          # HF_HUB_CACHE, HUGGINGFACE_HUB_CACHE, $HF_HOME/hub,
+          # $XDG_CACHE_HOME/huggingface/hub, then $HOME/.cache/huggingface/hub
+          # (common/hf-cache.cpp). hub/ holds the GGUF blobs; the rest is xet
+          # state and lock files.
           path: ~/.cache/huggingface/hub
           # The model under test is the `hf =` tag of a [preset] in models.ini, so
-          # the key hashes that file. Without the model in the key, switching
-          # preset or quant hits the old cache, downloads the new weights into it,
-          # and never re-saves (an existing key is never overwritten), so every
-          # later run downloads again. restore-keys turns a models.ini edit that
-          # does not move the pins into a partial restore rather than a cold start.
+          # the key hashes that file: an existing key is never overwritten, so a
+          # key without the model would download every later run's weights into
+          # the old cache and never re-save them.
           key: hf-hub-${{ matrix.os }}-${{ hashFiles('models.ini') }}
           restore-keys: |
             hf-hub-${{ matrix.os }}-
@@ -68,8 +63,7 @@ jobs:
         run: pixi r -e llamacpp-binary-cpu llamacpp-start
 
       - name: pi-unsafe Hello world
-        # `-nt` (no tools) because this model is bad at tool calling; prevent it from
-        # calling tools if it tries.
+        # `-nt`: this model is bad at tool calling.
         timeout-minutes: 10
         run: pixi r pi-unsafe -- --model LFM2.5-230M -nt -p "Hello world"
 
@@ -85,9 +79,8 @@ jobs:
       - name: Global install
         if: matrix.os != 'windows-latest'
         env:
-          # CI cannot open a browser for gh's device flow, so install-git.sh
-          # skips the interactive `gh auth login` there; this token answers its
-          # API calls (`gh auth setup-git`, git identity) instead.
+          # CI cannot open a browser for gh's device flow, so install-git.sh skips
+          # `gh auth login`; this token answers its API calls instead.
           GH_TOKEN: ${{ github.token }}
         run: pixi r install
 

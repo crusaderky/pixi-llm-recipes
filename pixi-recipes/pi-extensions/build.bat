@@ -8,7 +8,7 @@ set "USERPROFILE=%PREFIX%\home"
 if exist "%PREFIX%\home\.pi\agent\npm" rmdir /s /q "%PREFIX%\home\.pi\agent\npm"
 if exist "%PREFIX%\home\.pi\agent\settings.json" del /q "%PREFIX%\home\.pi\agent\settings.json"
 
-rem PLUGINS is set in recipe.yaml
+rem PLUGINS comes from recipe.yaml
 for %%P in (%PLUGINS%) do (
     call pi install %%P
     if errorlevel 1 exit /b 1
@@ -16,5 +16,4 @@ for %%P in (%PLUGINS%) do (
 
 npm approve-scripts --allow-scripts-pending
 
-rem Install rtk integration for pi
 rtk init -g --agent pi --auto-patch

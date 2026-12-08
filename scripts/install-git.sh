@@ -1,40 +1,30 @@
 #!/bin/bash
-# Set up GitHub groundwork for agent sessions.
+# Set up GitHub groundwork for agent sessions. Idempotent: reruns never create a
+# second token or any other duplicate state.
 #
-# The non-destructive policy layer needs no install: it lives in scripts/git-guards/
-# (the `git`/`gh` PATH wrappers plus a committed `hooks/` symlink farm over
-# hook-dispatch whose pre-push blocks force-push and remote ref deletion), and the
-# pi launchers inject it per-session via core.hooksPath.
+# The non-destructive policy layer needs no install: it lives in
+# scripts/git-guards/ and the pi launchers inject it per-session via
+# core.hooksPath.
 #
-# Groundwork (done once, kept on rerun):
-# - gh authentication: `gh auth login` runs ONLY when no token exists at all; a
-#   stored-but-broken token gets `gh auth refresh` instead. Rerunning this script
-#   never creates a second token or any other duplicate state. On CI (CI or
-#   GITHUB_ACTIONS set) both interactive steps are skipped — the device flow has
-#   no browser there — and the job is expected to export GH_TOKEN instead.
+# Groundwork:
+# - gh authentication: `gh auth login` only when no token exists at all; a
+#   stored-but-broken token gets `gh auth refresh`. Both interactive steps are
+#   skipped on CI (the device flow has no browser); export GH_TOKEN there.
 # - `gh auth setup-git` https credential helper, only when not configured yet.
-# - git identity (user.name / user.email), only for the keys still missing,
-#   derived from the GitHub profile (noreply address when the profile hides one);
-#   keys stay unset when the profile is unreachable (a CI job with no token).
-#
-# Run via `pixi r install` (or `pixi r install-git`). Idempotent.
+# - git identity, only for keys still missing, from the GitHub profile (noreply
+#   address when the profile hides one); unset when the profile is unreachable.
 set -o errexit
 set -o nounset
 
-# gh flipped its storage default: `gh auth login` now stores the token in the
-# system credential store (keyring) unless `--insecure-storage` is passed, and
-# a keyring token is invisible inside the bwrap sandbox, whose /run tmpfs hides
-# the keyring's D-Bus socket. Probe for the flag so the script also works with
-# older gh versions, where plain hosts.yml was already the default.
+# `gh auth login` stores the token in the keyring unless --insecure-storage is
+# passed, and a keyring token is invisible inside the bwrap sandbox. Probe for
+# the flag so older gh versions, where plain hosts.yml was the default, work too.
 GH_LOGIN_FLAGS=()
 if gh help auth login 2> /dev/null | grep -q -- --insecure-storage; then
   GH_LOGIN_FLAGS=(--insecure-storage)
 fi
 
-# Interactivity is decided by the CI environment, not by a tty: the device flow
-# cannot work without a browser either way, and a human running `pixi r install`
-# from a script benefits from the same explicit skip. GitHub Actions sets
-# both CI=true and GITHUB_ACTIONS=true; other CI vendors set CI too.
+# Decided by the CI environment, not by a tty: the device flow needs a browser.
 ON_CI=false
 if [ "${CI:-false}" = true ] || [ -n "${GITHUB_ACTIONS:-}" ]; then
   ON_CI=true
@@ -54,12 +44,10 @@ else
   gh auth login -h github.com "${GH_LOGIN_FLAGS[@]}"
 fi
 
-# The token must live in plain hosts.yml storage: gh may keep it in the system
-# credential store (the default since the storage flip, or gh auth login
-# --secure-storage on older versions), and the bwrap sandbox hides the host's
-# /run — the keyring's D-Bus socket goes with it — so sessions see an account
-# with no token and every push fails with "could not read Username". Re-store
-# the working token in plain storage: no new token, no browser.
+# A keyring token (the current default, or `gh auth login --secure-storage` on
+# older versions) leaves the sandbox with no token, and every push fails with
+# "could not read Username". Re-store the working token in plain storage: no new
+# token, no browser.
 HOSTS_FILE="${GH_CONFIG_DIR:-$HOME/.config/gh}/hosts.yml"
 if [ -f "$HOSTS_FILE" ] && grep -q 'user:' "$HOSTS_FILE" 2> /dev/null \
    && ! grep -q 'oauth_token' "$HOSTS_FILE" 2> /dev/null; then

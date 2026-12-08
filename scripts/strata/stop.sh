@@ -2,19 +2,17 @@
 set -o errexit
 set -o pipefail
 
-# Stop Strata. SIGTERM is what the server expects: it answers the engine with QUIT and
-# shuts it down (the pid file start.sh writes holds the server's own pid, since
-# setup.py execs into it). A server started from another conda env -- or before the pid
-# file existed -- is still found by its command line.
+# Stop Strata. SIGTERM is what the server expects: it answers the engine with QUIT (the pid
+# file start.sh writes holds the server's own pid, since setup.py execs into it). A server
+# started from another conda env -- or before the pid file existed -- is still found by its
+# command line.
 
 PIDFILE="${CONDA_PREFIX}/strata.pid"
-# the app lives at <prefix>/opt/strata/, whichever prefix started it
 # Since 0.2.16 setup.py lives one level down in terminal/; accept both trees.
 PATTERN='opt/strata/(terminal/)?(serve/server\.py|engine/strata)'
 
-# The pid file sits in the (shared) prefix, so a server started inside another PID namespace
-# -- a pi sandbox -- leaves a pid that means a different process here. Killing by pid alone
-# would then hit a stranger, so the command line has to match too.
+# The pid file sits in the shared prefix, so a pid written inside another PID namespace (a pi
+# sandbox) can name a different process here: the command line has to match too.
 is_strata() {
     tr '\0' ' ' < "/proc/${1}/cmdline" 2> /dev/null | grep -qE "${PATTERN}"
 }

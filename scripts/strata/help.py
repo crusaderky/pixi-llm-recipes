@@ -5,8 +5,6 @@
     pixi run strata-help QFN             # one named profile or alias
     pixi run strata-help QFN -- --kv q4_0 --context 131072   # what a run would look like
 
-The first half is ``strata.ini``: where it is, which profile is active, how it is written,
-and what it says right now.
 The second half is Strata's own ``setup.py --help``, printed by setup.py itself, so the flag
 list cannot drift from the version this project packages.
 """

@@ -1,18 +1,16 @@
 # pixi-llm-recipes
 
 My personal setup for running LLMs locally and using them with the [pi](https://pi.dev) coding agent.
-Everything lives in [pixi](https://pixi.sh/) environments, so there's no Docker and
-nothing to install by hand: clone the repo, `pixi install`, and you're done.
-Everything is pinned and 100% reproducible.
+Everything lives in [pixi](https://pixi.sh/) environments: no Docker, nothing to install by hand.
+Clone the repo, `pixi install`, and everything is pinned and reproducible.
 
 ## A word of warning
 
 This is tuned for my own machine, which mounts an NVIDIA RTX 3090 with 24 GB of VRAM.
-Model sizes, context lengths, and quantization choices all reflect that constraint. If
-your GPU is different you'll probably want to adjust `models.ini` and pick different
-models.
+Model sizes, context lengths and quantization choices all reflect that constraint; on a
+different GPU you will want to adjust `models.ini` and pick different models.
 
-If you have an RTX 3080 (10 GB), you can find the old `models.ini` from that era at the
+The old `models.ini` from the RTX 3080 (10 GB) era is at the
 [RTX3080 tag](https://github.com/crusaderky/pixi-llm-recipes/blob/RTX3080/models.ini).
 
 ## Quickstart
@@ -43,7 +41,7 @@ pixi r llamacpp-stop
 This project builds [llama.cpp](https://github.com/ggml-org/llama.cpp) by default.
 [BeeLLaMA.cpp](https://github.com/Anbeeld/beellama.cpp) is available as a commented-out
 variant in the recipes (`pixi-recipes/llama-cpp-*/recipe.yaml`); swap the
-active/commented `fork:` blocks to go back to upstream.
+active/commented `fork:` blocks to switch to it.
 
 There are multiple pixi environments to choose from:
 
@@ -58,21 +56,19 @@ There are multiple pixi environments to choose from:
 | `llamacpp-binary-cpu`    | pre-built binary | CPU only | ✅        | ✅        | ✅          |
 | `llamacpp-binary-cuda`   | pre-built binary | CUDA 13  | ✅        | 🔴        | 🔴          |
 | `llamacpp-binary-vulkan` | pre-built binary | Vulkan   | ✅        | 🔴        | ✅          |
-| `llamacpp-binary-rocm`   | pre-built binary | ROCm 7.2 | ✅        | 🔴        | 🔴          |
+| `llamacpp-binary-rocm`   | pre-built binary | ROCm 10  | ✅        | 🔴        | 🔴          |
 
-The binary environments are much faster to set up since they skip compilation
-entirely. The source environments can be easily adapted to compile PRs and forks.
+Binary environments are faster to install; source environments can be adapted to compile
+PRs and forks.
 
-Unlike the CUDA and Vulkan source builds, `llamacpp-source-rocm` compiles
-against the **system** ROCm rather than conda packages, because conda-forge does
-not ship hipBLAS/rocBLAS. It expects **ROCm 10** from AMD's apt repo at
-`https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/`, installed under
-`/opt/rocm/core-10.0`.
-
-It targets `gfx1150` by default (Strix Point iGPU). Override with
-`LLAMA_GPU_TARGETS=<gfx…> pixi install -e llamacpp-source-rocm` for other GPUs.
-`LLAMA_ROCM_PATH=<prefix>` selects a different ROCm install; it requires a
-matching system ROCm at runtime, unlike the self-contained CUDA/Vulkan builds.
+`llamacpp-source-rocm` compiles against the **system** ROCm rather than conda packages,
+because conda-forge does not ship hipBLAS/rocBLAS. It expects **ROCm 10** from AMD's apt
+repo at `https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/`, installed under
+`/opt/rocm/core-10.0`, and targets `gfx1150` (Strix Point iGPU) by default. Override with
+`LLAMA_GPU_TARGETS=<gfx…> pixi install -e llamacpp-source-rocm`; other targets also need
+the matching `amdrocm-core10.0-<gfx>` apt package. `LLAMA_ROCM_PATH=<prefix>` selects a
+different ROCm install, which must then also be present at runtime — unlike the
+self-contained CUDA/Vulkan builds.
 
 To start llama-cpp interactively (you will be asked on which environment you want to run):
 
@@ -80,7 +76,7 @@ To start llama-cpp interactively (you will be asked on which environment you wan
 pixi r llama-version       # llama-server --version
 pixi r llama-list-devices  # llama-server --list-devices (output changes with backend!)
 pixi r llama-hello         # Download a model, load it, prompt "Hello world" and exit
-pixi r llamacpp-start    # Start the llama-server router in the background on port 9931
+pixi r llamacpp-start      # Start the llama-server router in the background on port 9931
 pixi r llamacpp-stop
 pixi r llamacpp-restart
 ```
@@ -94,9 +90,8 @@ pixi r -e llamacpp-source-cuda llamacpp-start
 ## Strata
 
 [Strata](https://github.com/Niko1221/Strata) serves various models with OpenAI-,
-Anthropic- and Responses-compatible APIs. Strata is configured by profiles in
-`strata.ini` and runs by default on port **8082**, so that it does not collide with
-llama-server (9931).
+Anthropic- and Responses-compatible APIs. Profiles live in `strata.ini`; the default
+port is **8082**.
 
 ```bash
 pixi install -e strata           # (optional) solve the environment and compile the engine
@@ -118,22 +113,18 @@ shared with llama-server; downloaded `.strata` files live in
 `~/.cache/strata-data`. Strata's other user files stay within the Pixi environment.
 The server's log goes to `strata.log` in the project root directory.
 
-Both pi launchers (`pi` and the unsandboxed `pi-unsafe`) add every profile in
-`strata.ini` to `~/.pi/agent/models.json` as models of the `strata` provider. An
-existing `strata` provider keeps its hand-edited base URL and model entries; only
-missing profile models are appended.
+Both pi launchers (`pi` and `pi-unsafe`) add every profile in `strata.ini` to
+`~/.pi/agent/models.json` as models of the `strata` provider. An existing `strata`
+provider keeps its hand-edited base URL and model entries; only missing profile models
+are appended.
 
-On Ubuntu 24.04, strata has been observed to cause random restarts in the whole X
-server. They are prevented by tweaking `systemd-oomd` through `pixi r install-oomd`
-(part of `pixi r install`).
+On Ubuntu 24.04, strata cause random restarts of the whole X server.
+`pixi r install-oomd` (part of `pixi r install`) prevents them.
 
 ## Maya
 
 [Project Maya](https://github.com/mw00/project-maya) is very similar to Strata, but
-supports different models.
-
-Maya is configured by profiles in `maya.ini` and runs by default on port **8086**, so
-that it does not collide with llama-server (9931) or Strata (8082).
+supports different models. Profiles live in `maya.ini`; the default port is **8086**.
 
 ```bash
 pixi install -e maya         # the app, the engine (compiled here) and the Python runtime
@@ -144,25 +135,19 @@ pixi r maya-stop             # stop whichever profile is running
 pixi r maya-help Hy4         # every parameter you can put in that profile
 ```
 
-All downloaded GGUF files are stored in `~/.cache/huggingface/hub` and are shared
-with llama.cpp. Everything else is stored transitorily inside `.pixi/env/maya`.
-
-Both pi launchers (`pi` and the unsandboxed `pi-unsafe`) add every profile in `maya.ini` to
-`~/.pi/agent/models.json` as models of the `maya` provider. An existing `maya` provider keeps
-its hand-edited base URL and model entries; only missing profile models are appended.
-
-Like Strata, Maya is exposed to `systemd-oomd`. `pixi r install-oomd` (part of `pixi r
-install`) prevents the issue.
+GGUFs are downloaded in `~/.cache/huggingface/hub`, shared with llama.cpp; everything
+else is stored transitorily inside `.pixi/env/maya`. Both pi launchers add every profile
+in `maya.ini` as a model of the `maya` provider, with the same merge rule as Strata.
+Like Strata, Maya is exposed to `systemd-oomd`; `pixi r install-oomd` prevents the issue.
 
 ## Models
 
 All models were carefully cherry-picked and tuned.
 
-Strata and Maya models are configured in `strata.ini` and `maya.ini` respectively. You
-need to explicitly run `pixi r strata-start <model>` / `pixi r maya-start <model>` to
-start serving a model with either engine. Llama.cpp models are defined in `models.ini`
-(llama-server's native preset format). They are served on demand after starting the
-router `pixi r llamacpp-start`.
+Strata and Maya models are configured in `strata.ini` and `maya.ini`; start one with
+`pixi r strata-start <model>` / `pixi r maya-start <model>`. Llama.cpp models are
+defined in `models.ini` (llama-server's native preset format) and served on demand by
+the router started with `pixi r llamacpp-start`.
 
 | Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
@@ -201,9 +186,9 @@ bytes_per_point, total_bytes, bits_per_weight). It also prints a summary to stde
   FFN (`ffn_{gate,up,down}`) and everything-else, plus the fraction of routed-expert
   weight actually activated per token on MoE models;
 - a KV-cache size estimate at 256k tokens across several cache quantizations (`f16`,
-  `q8_0`, `kvarn4`, `kvarn3`), derived from the model's hyperparameters (handles GQA,
-  per-layer head counts, sliding-window attention, and MLA/latent caches);
-- various overheads in VRAM
+  `q8_0`, `kvarn4`, `kvarn3`), derived from the model's hyperparameters (GQA, per-layer
+  head counts, sliding-window attention, and MLA/latent caches);
+- various overheads in VRAM.
 
 Set `HF_TOKEN` for private/gated repos.
 
@@ -220,41 +205,37 @@ pixi r gguf-meta-extract 'https://huggingface.co/YanissAmz/Hy3-295B-A21B-GGUF/bl
 
 ### Locked-memory limit (`mlock`)
 
-`models.ini` sets `mlock = true` so llama-server locks the model weights into
-RAM and the kernel can never page them out. Even in absence of memory pressure
-from other applications, this drastically speed prefill of partially spilled MoE
-models, as it prevents an extra copy when transferring tensors to VRAM. This
-flag needs a high locked-memory limit; the stock Ubuntu default of `ulimit -l`
-can be as low as 8192 (8 MiB) which is far too small for multi-GiB models.
+`models.ini` sets `mlock = true` for smaller models, so llama-server locks the model
+weights into RAM and the kernel can never page them out. Even without memory pressure
+from other applications this drastically speeds up prefill of partially spilled MoE
+models, as it prevents an extra copy when transferring tensors to VRAM. The flag needs a
+high locked-memory limit; the stock Ubuntu default of `ulimit -l` can be as low as 8192
+(8 MiB), far too small for multi-GiB models.
 
-`pixi r install` (specifically `pixi r install-memlock`) raises the limit to
-unlimited by writing `/etc/security/limits.d/99-memlock.conf` (needs sudo). PAM
-only applies that at login, so **log out and back in (or reboot)** afterwards.
-Verify with:
-
-```bash
-ulimit -l  # should print "unlimited"
-```
+`pixi r install-memlock` (part of `pixi r install`) raises the limit to unlimited by
+writing `/etc/security/limits.d/99-memlock.conf` (needs sudo). PAM only applies that at
+login, so **log out and back in (or reboot)** afterwards. Verify with `ulimit -l`, which
+should print `unlimited`.
 
 ### Simulating a smaller host (`--host-ram`)
 
-Caps the RAM **and page cache** llama-server gets, to see how a model behaves on
-a machine with less RAM than this one (Linux + systemd only; off by default):
+Caps the RAM **and page cache** llama-server gets, to see how a model behaves on a
+machine with less RAM than this one (Linux + systemd only; off by default):
 
 ```bash
 pixi r llamacpp-start --host-ram 16G  # cgroup v2 MemoryMax, swap disabled
 systemctl --user status llama-server-9931.scope  # prints "Memory: … (max: …)"
 ```
 
-Use it with `load-mode = mmap`: mlock'd weights can't be evicted, so the server
-is OOM-killed instead of paging. Drop the page cache first
-(`sudo sysctl -w vm.drop_caches=3`), or weights left warm by a previous run
-remain free to the capped one.
+Use it with `load-mode = mmap`: mlock'd weights can't be evicted, so the server is
+OOM-killed instead of paging. Drop the page cache first
+(`sudo sysctl -w vm.drop_caches=3`), or weights left warm by a previous run remain free
+to the capped one.
 
 ## The pi coding agent
 
-[pi](https://pi.dev) is configured so that only configuration lives in `~/.pi`.
-All extensions are installed ephimerally in your pixi environment.
+[pi](https://pi.dev) is configured so that only configuration lives in `~/.pi`. All
+extensions are installed ephemerally in your pixi environment.
 
 ### Skills
 
@@ -266,12 +247,10 @@ Skills under `.agents/skills/` are available only when pi starts in this reposit
 - `llama-cpp-changelog` — summarize llama.cpp changes between refs
 - `test-git-auth` — verify sandboxed GitHub authentication and policy guards
 - `update-all` — refresh all pinned recipes and the lockfile
-- `update-herdr-file-viewer` — update
-  [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
+- `update-herdr-file-viewer` — update [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
 - `update-herdr` — update [Herdr](https://herdr.dev/)
 - `update-llama-cpp` — update both llama.cpp recipes
-- `update-opendesign` — update the OpenDesign recipe
-  and rebuild the `design` environment
+- `update-opendesign` — update the OpenDesign recipe and rebuild the `design` environment
 - `update-pi-extensions` — refresh pinned Pi extension versions
 - `update-strata` — update the Strata recipe (version pin, the llama.cpp commit its
   engine builds against, requirements) and rebuild the engine
@@ -287,8 +266,8 @@ available in every workspace:
 
 ### Extensions
 
-The `pi-extensions` conda package installs a pinned selection of pi plugins, so the
-agent setup is versioned and reproducible:
+The `pi-extensions` conda package installs a pinned selection of pi plugins, so the agent
+setup is versioned and reproducible:
 
 | Extension                                                                            | Purpose                                              |
 | ------------------------------------------------------------------------------------ | ---------------------------------------------------- |
@@ -303,14 +282,14 @@ agent setup is versioned and reproducible:
 | [caveman](https://github.com/JuliusBrussee/caveman)                                  | drastically reduce output tokens consumed            |
 | [rtk](https://github.com/rtk-ai/rtk)                                                 | drastically reduce input tokens consumed             |
 
-**Note:** The effects of `pi install` will be wiped the next time your pixi environment is regenerated!
-You should update `pixi-recipes/pi-extension/recipe.yaml` instead.
+**Note:** `pi install` is wiped the next time your pixi environment is regenerated.
+Update `pixi-recipes/pi-extension/recipe.yaml` instead.
 
 ### Sandboxed vs. unsandboxed
 
-By default pi runs inside a bubblewrap container: read-only root filesystem and no
-access to /home beyond the workspace directory you point it at.
-This is the recommended way to run it (Linux only).
+By default pi runs inside a bubblewrap container: read-only root filesystem and no access
+to `/home` beyond the workspace directory you point it at. This is the recommended way to
+run it (Linux only).
 
 ```bash
 pixi r install                        # One-off (also sets up limited GitHub access)
@@ -320,8 +299,7 @@ pi --ro-bind ../shared                # Bind extra directories read-only
 pi --no-git                           # No GitHub credentials (untrusted prompts)
 ```
 
-If you need full host access for development or debugging, or if you are on Windows,
-there's an escape hatch:
+For full host access, or on Windows, there is an escape hatch:
 
 ```bash
 pi --no-sandbox                                    # Linux
@@ -335,17 +313,16 @@ pixi r pi-unsafe /path/to/workspace -- -p "Hello"  # Windows; pass arbitrary par
 integrated with [pi](https://pi.dev).
 
 ```bash
-pixi install -e design        # build the daemon + static web UI
+pixi install -e design          # build the daemon + static web UI
 pixi r opendesign ~/my-designs  # serve the UI on http://127.0.0.1:7456 (loopback only)
 cd ~/my-designs && opendesign   # same (after `pixi r install`)
 pixi r opendesign-help
 ```
 
-Everything runs inside a bubblewrap sandbox. OpenDesign's state — its database,
-projects, credentials and settings — lives in `~/.od`, shared across all workspaces.
-That means you can only run one OpenDesign daemon at a time. The daemon drives the
-packaged Pi over RPC, so your existing Pi login, providers and GitHub policy apply; the
-UI itself is at `http://127.0.0.1:7456`.
+Everything runs inside a bubblewrap sandbox. OpenDesign's state — database, projects,
+credentials and settings — lives in `~/.od`, shared across all workspaces, so you can
+only run one OpenDesign daemon at a time. The daemon drives the packaged Pi over RPC, so
+your existing Pi login, providers and GitHub policy apply.
 
 ```bash
 pixi r opendesign ~/my-designs -- --no-git           # hide GitHub credentials
@@ -355,7 +332,7 @@ pixi r opendesign ~/my-designs -- --port 7457        # different port
 pixi r opendesign-unsafe                             # no sandbox
 ```
 
-`pixi r opendesign-unsafe` is the only option available in Windows.
+`pixi r opendesign-unsafe` is the only option available on Windows.
 
 ## herdr
 
@@ -392,30 +369,26 @@ pre-installed and pre-configured, bound to the following keyboard shortcuts:
 
 ## git worktrees
 
-For a Git project, the sandbox also binds `~/.herdr/worktrees/<project>` read-write.
-This is the same location where Herdr creates new worktrees when you right click on a
-space and select "New worktree". This directory contains all Herdr worktrees for that
-project, so agents can see and use every existing worktree; changes persist when pi
-exits. New worktrees created by the agent will land in the same directory tree, and you
-can right-click on the space in Herdr and add them with "Open worktree". Likewise, if
-you start pi in a worktree (anywhere), the main project will always be included in the
-sandbox. You should not create worktrees outside the project directory or
+For a Git project, the sandbox also binds `~/.herdr/worktrees/<project>` read-write — the
+same location where Herdr creates new worktrees when you right-click a space and select
+"New worktree". Agents can see and use every existing worktree, and changes persist when
+pi exits. New worktrees created by the agent land in the same tree and can be added with
+"Open worktree". Likewise, starting pi in a worktree (anywhere) always includes the main
+project in the sandbox. Do not create worktrees outside the project directory or
 `~/.herdr/worktrees/<project>`.
 
 ## git and GitHub CLI
 
 The `agents` environment bundles `git` and the [GitHub CLI](https://cli.github.com/)
 (`gh`) from conda-forge. They are available as plain commands in the `agents` environment
-and are also on `PATH` inside both sandboxes:
+and on `PATH` inside both sandboxes:
 
 ```bash
 pixi r git status
 pixi r gh pr list
 ```
 
-### git and gh inside the agent sandbox
-
-`pixi r install` sets GitHub up access with `gh auth login`, the `gh` https credential
+`pixi r install` sets GitHub access up with `gh auth login`, the `gh` https credential
 helper, and your `git` identity.
 
 By default the agent can act as you on GitHub under a **non-destructive policy**.
@@ -427,19 +400,18 @@ is bound read-only.
   reads (CI logs, PRs, issues, releases); creating and editing issues, PRs, and
   comments, and creating new releases.
 - **Blocked**: force-push, deleting remote branches and tags, deleting any post, editing
-  releases, `close`/`merge`/`lock` and other state changes, repo and admin
-  mutations, and raw `gh api` mutations.
+  releases, `close`/`merge`/`lock` and other state changes, repo and admin mutations,
+  and raw `gh api` mutations.
 
 #### IMPORTANT WARNING
 
-This policy is a safety layer, not a security one. It is designed to prevent a genuinely
-incompetent agent from doing irreverisble damage. It will not stop a malicious agent
-from completely wiping out your remote GitHub account or stealing data from private
-remote repositories.**
+This policy is a safety layer, not a security one. It prevents a genuinely incompetent
+agent from doing irreversible damage. It will not stop a malicious agent from wiping out
+your remote GitHub account or stealing data from private remote repositories.
 
-To reduce the blast radius, you may manually
+To reduce the blast radius, you may manually:
 
-- authenticatie `gh` with a fine-grained PAT scoped to the repos the agent may touch
+- authenticate `gh` with a fine-grained PAT scoped to the repos the agent may touch
   (contents/issues/PRs read-write, nothing else);
 - put force-push prevention server-side: a separate bot identity plus repo rulesets that
   deny it, with your own account in the bypass list so your own unsandboxed shell stays
@@ -461,35 +433,22 @@ disasters.
 `pixi r pi-unsafe` and `pi --no-sandbox` apply no policy at all; any `git` and `gh`
 command you can execute from your terminal, the agent can too.
 
-To verify everything is wired up before starting real work, run (leaves zero remote
-clutter — the push check is a `git push --dry-run`):
-
-- `pi "run the test-git-auth skill"`
+To verify everything is wired up before starting real work (leaves zero remote clutter —
+the push check is a `git push --dry-run`): `pi "run the test-git-auth skill"`.
 
 ## Benchmarking
 
 `llama-benchy` measures tok/s throughput against a live llama-server, so start one first
-(e.g. `pixi r -e llamacpp-source-cuda llamacpp-start`). Then:
+(e.g. `pixi r -e llamacpp-source-cuda llamacpp-start`). `pixi r llama-benchy` with no
+argument lists the model aliases defined in `models.ini`; pass one as `--model <alias>`.
+
+`llama-benchy-strata` and `llama-benchy-maya` do the same for Strata and Maya: they read
+the model name off the live server's `/v1/models` and the port off the ini file, so they
+always measure whatever is actually loaded, and they pick the matching tokenizer (pass
+`--tokenizer` after `--` to override it).
 
 ```bash
 pixi r llama-benchy --model <model alias>
-```
-
-Where `<model alias>` is one defined in `models.ini`.
-To get the list, you can just run:
-
-```bash
-pixi r llama-benchy
-```
-
-`llama-benchy-strata` does the same for Strata: it reads the model name off the live
-server's `/v1/models` and the port off `strata.ini`, so it always measures whatever is
-actually loaded. It also picks the tokenizer that matches that model; pass `--tokenizer`
-after `--` to override it.
-
-`llama-benchy-maya` does the same for Maya and `maya.ini`.
-
-```bash
 pixi r llama-benchy-strata
 pixi r llama-benchy-strata -- --pp 4096 8192 --runs 5   # anything after -- goes to llama-benchy
 pixi r llama-benchy-maya
@@ -498,10 +457,9 @@ pixi r llama-benchy-maya
 ### Model and KV cache quantization quality
 
 `perplexity` runs `llama-perplexity` over a cross-product of arbitrary command-line
-options, measuring KL divergence against a single high-precision baseline. The options are
-not restricted to the KV cache: one sweep can vary the cache quants
-(`cache-type-k`/`cache-type-v`/`kv-tail-tokens`), the model quantization (`hf-repo`), or
-both at once. Edit `perplexity.yaml`, then:
+options, measuring KL divergence against a single high-precision baseline. One sweep can
+vary the cache quants (`cache-type-k`/`cache-type-v`/`kv-tail-tokens`), the model
+quantization (`hf-repo`), or both. Edit `perplexity.yaml`, then:
 
 ```bash
 pixi r -e llamacpp-source-cuda perplexity -c perplexity.yaml
@@ -511,16 +469,11 @@ pixi r perplexity-report perplexity.log -o perplexity-report
 `perplexity-report.py` parses the log and generates an HTML report (interactive Chart.js
 plot) plus a Markdown report with static SVGs. Each run is labelled with whatever the
 sweep varied — `q8_0/q5_1 t1024`, `UD-Q4_K_XL`, `LiquidAI:Q8_0`, or
-`UD-Q4_K_XL|q8_0/q5_1 t1024` — and the
-Pareto/x-axis cost is total VRAM: the model weights (read off the log's own provenance)
-plus the KV cache at the projected context.
+`UD-Q4_K_XL|q8_0/q5_1 t1024` — and the x-axis cost is total VRAM: the model weights (read
+off the log's own provenance) plus the KV cache at the projected context.
 
-The [`perplexity/`](perplexity/README.md) folder holds committed sweeps for
-Qwen3.6-35B-A3B and Gemma4-E2B with a summary of the findings — in short: `q8/q8` is
-nearly free, `turbo4` is mostly the same as `q4`, the K cache matters more than V (so
-asymmetric caches win), and `q4/q4` is acceptable on Qwen but catastrophic on Gemma. See
-[`perplexity/README.md`](perplexity/README.md) for the numbers and the per-model
-reports.
+[`perplexity/README.md`](perplexity/README.md) holds committed sweeps with the numbers
+and per-model reports.
 
 ### Long-context recall
 
@@ -532,13 +485,7 @@ quantized KV cache. With a llama-server running:
 pixi r context-bench sample-data/context-bench/config.toml -o results.toml
 ```
 
-It's an extractive needle-recall task, which is deliberately robust: it will not show the
-KV-cache quantization harm that `perplexity` does, and its run-to-run variance is
+It is an extractive needle-recall task, which is deliberately robust: it will not show
+the KV-cache quantization harm that `perplexity` does, and its run-to-run variance is
 large. See [`sample-data/context-bench/README.md`](sample-data/context-bench/README.md)
-for why, and how to read the numbers without over-interpreting them.
-
-## Missing features
-
-Only `linux-64`, `linux-aarch64`, and `win-64` are configured. There are no macOS or
-Windows CUDA builds simply because I have no hardware to test them on. There are no
-Windows source builds because the OS defeated me. PRs welcome if you can validate them.
+for how to read the numbers without over-interpreting them.

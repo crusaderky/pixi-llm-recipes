@@ -5,10 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: ["*"]
-  workflow_dispatch: # allows you to trigger manually
+  workflow_dispatch:
 
-# When this workflow is queued, automatically cancel any previous running
-# or pending jobs from the same branch
+# Cancel previous runs of the same branch.
 concurrency:
   group: llamacpp-${{ github.ref }}
   cancel-in-progress: true
@@ -31,23 +30,23 @@ jobs:
           - source-cuda
           - source-vulkan
           - binary-cpu
-          - binary-cuda  # beellama only
+          - binary-cuda
           - binary-vulkan
           - binary-rocm
         include:
           - os: ubuntu-24.04-arm
             backend: source-cpu
-          # FIXME compilation crashes            
+          # FIXME compilation crashes
           # - os: ubuntu-24.04-arm
           #   backend: source-cuda
           - os: ubuntu-24.04-arm
             backend: source-vulkan
           - os: ubuntu-24.04-arm
             backend: binary-cpu
-          # No precompiled asset available for DGX Spark
+          # No precompiled asset for DGX Spark
           # - os: ubuntu-24.04-arm
-          #   backend: binary-cuda           
-          # Beellama ships no ubuntu-vulkan-arm64 asset            
+          #   backend: binary-cuda
+          # No ubuntu-vulkan-arm64 asset is packaged
           # - os: ubuntu-24.04-arm
           #   backend: binary-vulkan
 
@@ -86,8 +85,7 @@ jobs:
 
       - name: Pin CUDA architecture
         if: matrix.backend == 'source-cuda'
-        # GitHub runners have no GPU, so nvcc's -arch=native falls back to a
-        # default architecture. Compile for the project's RTX 3090 (sm_86).
+        # GitHub runners have no GPU, so -arch=native falls back to a default.
         run: echo "LLAMA_CUDA_ARCHS=86" >> "$GITHUB_ENV"
 
       - uses: prefix-dev/setup-pixi@v0
@@ -100,9 +98,7 @@ jobs:
       - name: Cache downloaded models
         uses: actions/cache@v4
         with:
-          # Same cache and key as .github/workflows/pi.yml, so both workflows
-          # share one archive per OS and a preset change invalidates it instead of
-          # re-downloading forever (see the comment there).
+          # Same cache and key as pi.yml; see the comment there.
           path: ~/.cache/huggingface/hub
           key: hf-hub-${{ matrix.os }}-${{ hashFiles('models.ini') }}
           restore-keys: |
@@ -121,8 +117,7 @@ jobs:
         run: pixi r -e llamacpp-${{ matrix.backend }} llamacpp-start
 
       - name: pi Hello world
-        # `-nt` (no tools) because this model is bad at tool calling; prevent it from
-        # calling tools if it tries.
+        # `-nt`: this model is bad at tool calling.
         timeout-minutes: 10
         run: pixi r pi-unsafe -- --model LFM2.5-230M -nt -p 'Hello world'
 

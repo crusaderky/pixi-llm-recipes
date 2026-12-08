@@ -1,29 +1,21 @@
 #!/bin/bash
-# Run OpenDesign's local daemon — and every agent and shell it spawns — inside
-# one bubblewrap namespace, with read/write access to the workspace, to the one
-# shared OpenDesign state root at ~/.od, and nowhere else. Needs an AppArmor
-# profile at /etc/apparmor.d/bwrap; install it with
-# `pixi run install-apparmor` (see scripts/install-apparmor.sh).
+# Run OpenDesign's daemon — and every agent and shell it spawns — in one
+# bubblewrap namespace, with read/write access to the workspace and to the one
+# shared state root at ~/.od. Needs an AppArmor profile at /etc/apparmor.d/bwrap
+# (`pixi run install-apparmor`).
 #
 # Usage: opendesign-bwrap.sh <dir|-> [--no-git] [--bind <dir>] [--ro-bind <dir>]
 #                            [--port <n>] [-- od-args...]
-#   --bind <dir>   exposes the directory read-write; --ro-bind <dir> the same
-#                  directory read-only. Both take a host path and are applied as
-#                  both the source and the destination, so the sandbox path
-#                  matches the host path. As in bwrap-pi.sh, the workspace bind
-#                  is applied last and wins inside itself — a read-only bind
-#                  pointing at or inside the workspace comes out writable, and
-#                  that is warned about.
+#   --bind <dir> / --ro-bind <dir> take a host path used as both source and
+#                  destination, as in bwrap-pi.sh. The workspace bind is applied
+#                  last and wins inside itself; a read-only bind at or inside the
+#                  workspace comes out writable and is warned about.
 #   --port <n>     daemon port, default 7456. The daemon always binds
-#                  127.0.0.1: there is deliberately no LAN option, and an
-#                  argument that tries to change the host (`--host`) is refused.
-#   --no-git       bind no GitHub/Git credential at all, exactly as the Pi
-#                  launcher does; see the block below.
-#   Everything else after `--` (or after the workspace when _FWD_ARGS is absent)
-#   is appended to `daemon start --serve-web --no-open`. Forwarded args are read
-#   from the _FWD_ARGS env var (base64-encoded, null-separated, set by
-#   scripts/install/opendesign) or, as a fallback, from positional args $2
-#   onward, for direct `pixi r opendesign -- <args>` invocations.
+#                  127.0.0.1; there is no LAN option and --host is refused.
+#   --no-git       bind no GitHub/Git credential at all, as the Pi launcher does.
+#   Anything else is appended to `daemon start --serve-web --no-open`. Forwarded
+#   args come from _FWD_ARGS (base64, null-separated, set by
+#   scripts/install/opendesign) or from $2 onward.
 set -o errexit
 set -o nounset
 
@@ -49,8 +41,7 @@ for required in "$NODE" "$OD_MJS" "$PI_BIN" "$APP/apps/web/out/index.html"; do
   fi
 done
 
-# One positional workspace: a real directory (bound read-write) or `-` for a
-# throwaway tmpfs inside the namespace, like bwrap-pi.sh.
+# `-` is a throwaway tmpfs workspace inside the namespace, as in bwrap-pi.sh.
 WK_ARGS=()
 WORKSPACE=""
 if [ "${1:-}" = "-" ]; then
@@ -70,8 +61,7 @@ else
   WK_ARGS=(--bind "$WORKSPACE" "$WORKSPACE" --chdir "$WORKSPACE")
 fi
 
-# Decode forwarded args from env var (base64 encoded, null-separated).
-# Avoids pixi shell-parser mangling of single-quote characters.
+# _FWD_ARGS avoids pixi shell-parser mangling of single-quote characters.
 FWD_ARGS=()
 if [ -n "${_FWD_ARGS:-}" ]; then
   while IFS= read -r -d '' arg; do
@@ -96,18 +86,15 @@ while [ $i -lt ${#FWD_ARGS[@]} ]; do
         echo "opendesign-bwrap.sh: $arg needs a directory" >&2
         exit 2
       fi
-      # -e is what makes this a check: plain realpath canonicalises a path that
-      # does not exist and exits 0, so a mistyped --bind target used to reach
-      # bwrap and fail there with an unnamed "source path" error.
+      # -e: plain realpath canonicalises a nonexistent path and exits 0.
       ABS_BIND="$(realpath -e "${FWD_ARGS[$((i + 1))]}" 2>/dev/null)" || {
         echo "opendesign-bwrap.sh: $arg: no such path: ${FWD_ARGS[$((i + 1))]}" >&2
         exit 2
       }
       if [ "$arg" = "--ro-bind" ]; then
         EXTRA_RO_BINDS+=(--ro-bind "$ABS_BIND" "$ABS_BIND")
-        # The workspace bind is applied after these and wins inside itself, so a
-        # read-only request pointing at the workspace or something inside it
-        # comes out read-write. Warn rather than let that pass silently.
+        # The workspace bind wins inside itself, so a read-only request for the
+        # workspace or anything inside it comes out read-write.
         if [ -n "${WORKSPACE:-}" ]; then
           case "$ABS_BIND/" in
             "$WORKSPACE"/*)
@@ -142,8 +129,6 @@ while [ $i -lt ${#FWD_ARGS[@]} ]; do
       i=$((i + 1))
       ;;
     --host | --host=*)
-      # The daemon is loopback-only by design: the UI is served to the host
-      # browser over the shared network namespace, and nothing else.
       echo "opendesign-bwrap.sh: --host is not supported; the daemon always binds 127.0.0.1" >&2
       exit 2
       ;;
@@ -160,22 +145,12 @@ case "$PORT" in
     ;;
 esac
 
-# OpenDesign's own state — its SQLite database, the project folders it manages
-# (they live inside OD_DATA_DIR keyed by project id, not per checkout), the
-# provider/MCP credentials and plugin, skill and preview state, and the
-# XDG/HOME-shaped scratch space its agents expect. Upstream keeps all of it in
-# one directory (`resolveDataDir` in daemon-paths.js, default
-# <projectRoot>/.od), and none of it is per-checkout state, so it lives in
-# $HOME/.od: the same root every workspace's sandbox binds read-write, which is
-# what makes projects, logins and settings one shared set instead of a fresh
-# empty install per repository. The workspace bind is still the agent's working
-# directory and where an imported-folder project lives.
-#
-# The bind is what makes it work — /home is a tmpfs here, so without it $HOME/.od
-# would be an empty directory the daemon happily populates inside the namespace
-# and throw away. It is created on the host up front, always, so `-` (a tmpfs
-# workspace) still gets real state and a first run does not depend on the
-# daemon's own mkdir succeeding under a read-only root.
+# OpenDesign keeps all its state in one directory (resolveDataDir in
+# daemon-paths.js, default <projectRoot>/.od), and none of it is per-checkout,
+# so it lives in $HOME/.od: one shared set of projects, logins and settings
+# instead of a fresh install per repository. /home is a tmpfs here, so the bind
+# is what makes it persist. Created on the host up front so `-` still gets real
+# state.
 OD_STATE="$HOME/.od"
 DATA_DIR="$OD_STATE"
 INSTALL_DIR="$OD_STATE/installation"
@@ -183,20 +158,12 @@ AGENT_HOME="$OD_STATE/agent-home"
 mkdir -p "$DATA_DIR" "$INSTALL_DIR" "$AGENT_HOME" \
   "$OD_STATE/cache" "$OD_STATE/config" "$OD_STATE/data" "$OD_STATE/state" "$OD_STATE/tmp"
 
-# One shared state root means one daemon at a time: two of them writing the same
-# app.sqlite is a corruption risk, not a race, and a second one otherwise looks
-# like a daemon that started fine. /proc/<pid>/environ is read directly rather
-# than going through pgrep or lsof — neither is used anywhere else in these
-# scripts, and pgrep is off the cross-platform list. A match may be an agent the
-# daemon spawned rather than the daemon itself; either way something is already
-# on this root.
-#
-# The -r test is not a nicety: /proc/<pid>/environ is 0400 and only readable by
-# the process owner, so without it every kernel thread and root daemon on the
-# host both spams the terminal (a failed input redirect is reported by the shell
-# itself — `2>/dev/null` after `<file` is already too late) and forks a useless
-# tr+grep pair, i.e. ~2 processes per pid on a busy machine. The group redirect
-# still covers the race of a process exiting between the test and the read.
+# One shared state root means one daemon at a time: two writing the same
+# app.sqlite corrupt it. A match may be an agent the daemon spawned rather than
+# the daemon itself; either way something is already on this root.
+# /proc/<pid>/environ is 0400, so the -r test is required: a failed input
+# redirect is reported by the shell itself, and `2>/dev/null` after `<file` is
+# too late. The group redirect covers a process exiting between test and read.
 for env_file in /proc/[0-9]*/environ; do
   [ -r "$env_file" ] || continue
   if { tr '\0' '\n' <"$env_file"; } 2>/dev/null | grep -qx "OD_DATA_DIR=$OD_STATE"; then
@@ -207,20 +174,16 @@ for env_file in /proc/[0-9]*/environ; do
   fi
 done
 
-# Sanitize inherited OpenDesign launch settings before applying the explicit
-# values below: a host shell (or a parent OpenDesign) may carry OD_DATA_DIR,
-# OD_SANDBOX_MODE, an auth-disable switch or a bind root that would otherwise
-# leak into this run. OD_SANDBOX_MODE stays unset on purpose — bubblewrap is
-# the isolation here, and upstream's mode would relocate HOME and break Pi's
-# config, gh's config lookup and the bind layout above.
+# Drop inherited OD_*/OPEN_DESIGN* settings before applying the explicit values
+# below. OD_SANDBOX_MODE stays unset: bubblewrap is the isolation, and upstream's
+# mode would relocate HOME and break Pi's config, gh's config lookup and the binds.
 while IFS= read -r var; do
   unset "$var"
 done < <(env | grep -oE '^(OD_|OPEN_DESIGN)[^=]+')
 
-# Pi setup, before entering bwrap: the same seeding bwrap-pi.sh does, so the
-# daemon's Pi sees a package set and a config identical to the Pi launcher's.
-# scripts/strata/inject-model.sh is deliberately NOT run: it needs Python, and the
-# normal Pi launcher already keeps the Strata provider entry in models.json.
+# Same seeding bwrap-pi.sh does, so the daemon's Pi sees the Pi launcher's config.
+# scripts/strata/inject-model.sh is not run: it needs Python, and the normal Pi
+# launcher already keeps the Strata provider entry in models.json.
 mkdir -p "$HOME/.pi/agent/sessions"
 for f in auth trust settings; do
   if [ ! -f "$HOME/.pi/agent/$f.json" ]; then
@@ -235,12 +198,9 @@ if [ ! -f "$HOME/.pi/agent/models.json" ]; then
 fi
 bash "$SCRIPT_DIR/inject-pi-extensions.sh"
 
-# Git/GitHub credentials: bound read-only, and https-only — the same contract as
-# bwrap-pi.sh. ~/.gitconfig and ~/.config/git carry identity and behaviour;
-# ~/.config/gh carries the gh token. Nothing else: no ~/.ssh, no
-# ~/.git-credentials, no ssh-agent socket, and the host's /run (live agent and
-# docker sockets) is hidden behind a tmpfs. --no-git drops all of it, which is
-# its enforcement.
+# GitHub credentials: read-only, https-only, same contract as bwrap-pi.sh. No
+# ~/.ssh, ~/.git-credentials or ssh-agent socket; the host's /run is a tmpfs.
+# --no-git drops all of it, which is its enforcement.
 GIT_BINDS=()
 if [ "$NO_GIT" = false ]; then
   for p in "$HOME/.config/git" "$HOME/.config/gh"; do
@@ -249,23 +209,18 @@ if [ "$NO_GIT" = false ]; then
   [ -f "$HOME/.gitconfig" ] && GIT_BINDS+=(--ro-bind "$HOME/.gitconfig" "$HOME/.gitconfig")
 fi
 
-# GitHub policy layer (scripts/git-guards: the git/gh PATH wrappers plus the
-# hooks/ symlink farm over hook-dispatch), exactly as in the Pi sandbox. The
-# directory is bound read-only *after* the workspace bind below, so the policy
-# files stay read-only even when this repository is the workspace.
+# GitHub policy layer (scripts/git-guards), as in the Pi sandbox. Bound read-only
+# after the workspace bind, so it stays read-only even when the workspace is this repo.
 GUARD_BIN="$SCRIPT_DIR/git-guards"
 HOOKS_DIR="$GUARD_BIN/hooks"
 
-# DNS: /etc/resolv.conf is a symlink into /run/systemd/resolve on systemd hosts,
-# so the /run tmpfs would break name resolution. Re-expose that one directory.
+# /etc/resolv.conf is a symlink into /run/systemd/resolve on systemd hosts, so
+# the /run tmpfs would break name resolution.
 RESOLV_BIND=()
 [ -d /run/systemd/resolve ] && RESOLV_BIND=(--ro-bind /run/systemd/resolve /run/systemd/resolve)
 
-# PATH inside the namespace: the guard wrappers first, then the design prefix
-# (node, pi, and anything else the environment provides), then the minimal
-# system paths. $PREFIX/bin/pi is the raw packaged binary, which is exactly what
-# PI_BIN must name — pointing it at ~/.local/bin/pi or scripts/bwrap-pi.sh would
-# either re-enter a launcher or attempt a nested namespace.
+# PI_BIN must name the raw packaged binary: pointing it at ~/.local/bin/pi or
+# scripts/bwrap-pi.sh would re-enter a launcher or attempt a nested namespace.
 SANDBOX_PATH="$GUARD_BIN:$PREFIX/bin:/usr/local/bin:/usr/bin:/bin"
 
 POLICY_ARGS=(--setenv PATH "$SANDBOX_PATH")
@@ -274,9 +229,8 @@ if [ "$NO_GIT" = true ]; then
   POLICY_ARGS+=(--setenv GIT_ALLOW_PROTOCOL file)
   POLICY_ARGS+=(--setenv GIT_TERMINAL_PROMPT 0)
   POLICY_ARGS+=(--setenv GH_CONFIG_DIR "$OD_STATE/gh-empty")
-  # No credential carrier may survive into this mode: environment tokens, the
-  # ssh/askpass hooks, and GIT_CONFIG_* (a host shell can carry an
-  # http.<url>.extraheader Authorization there).
+  # No credential carrier may survive: environment tokens, ssh/askpass hooks and
+  # GIT_CONFIG_* (a host shell can carry an http.<url>.extraheader Authorization).
   POLICY_ARGS+=(--unsetenv SSH_AUTH_SOCK)
   POLICY_ARGS+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN)
   POLICY_ARGS+=(--unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
@@ -284,16 +238,15 @@ if [ "$NO_GIT" = true ]; then
   POLICY_ARGS+=(--unsetenv GIT_ASKPASS --unsetenv SSH_ASKPASS --unsetenv GIT_SSH_COMMAND)
 else
   POLICY_ARGS+=(--setenv PI_GIT_GUARD restricted)
-  # core.hooksPath for this session only (like a -c flag): the host's own git
-  # config is never touched. The git wrapper re-injects these on every
-  # invocation, so a spawned shell cannot drop them by rewriting its env.
+  # core.hooksPath for this session only, like a -c flag. The git wrapper
+  # re-injects these on every invocation.
   POLICY_ARGS+=(--setenv GIT_CONFIG_COUNT 1)
   POLICY_ARGS+=(--setenv GIT_CONFIG_KEY_0 core.hooksPath)
   POLICY_ARGS+=(--setenv GIT_CONFIG_VALUE_0 "$HOOKS_DIR")
 fi
 
-# The daemon's own environment. Every path here is either writable state (the
-# shared ~/.od root, or the workspace) or inside the read-only design prefix.
+# Every path here is writable state (the ~/.od root or the workspace) or inside
+# the read-only design prefix.
 OD_ENV=(
   --setenv OD_BIN "$OD_MJS"
   --setenv OD_NODE_BIN "$NODE"
@@ -312,15 +265,12 @@ OD_ENV=(
   --setenv XDG_STATE_HOME "$OD_STATE/state"
   --setenv TMPDIR "$OD_STATE/tmp"
 )
-# OD_SANDBOX_MODE is unset above and never set here.
-# OD_USER_STATE_DIR stays unset too: it would move the deploy provider's
-# Vercel/Cloudflare token file into ~/.od, i.e. into a directory every agent here
-# can read. Today that file lives in the namespace's tmpfs home and is re-entered
-# each session, which is the safer default until a workflow needs it persisted.
+# OD_SANDBOX_MODE is unset above and never set here. OD_USER_STATE_DIR stays
+# unset too: it would move the deploy provider's Vercel/Cloudflare token file
+# into ~/.od, which every agent here can read. Without it the file lives in the
+# tmpfs home and is re-entered each session.
 
-# If the workspace is a git worktree, bind the main repository's .git directory
-# read-write so git can read shared objects and update worktree admin files
-# without exposing the main checkout — the same rule bwrap-pi.sh applies.
+# A git worktree needs the main repository's .git read-write, as in bwrap-pi.sh.
 WORKTREE_BINDS=()
 if [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ] \
   && GD="$(git -C "$WORKSPACE" rev-parse --git-dir 2>/dev/null)" \
@@ -332,8 +282,7 @@ if [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ] \
   fi
 fi
 
-# Unset all PIXI_*/CONDA_* and the pixi-activation env vars (the values the
-# namespace needs are passed explicitly through --setenv above).
+# Unset all PIXI_*/CONDA_* and the pixi-activation env vars.
 while IFS= read -r var; do
   unset "$var"
 done < <(env | grep -oE '^(PIXI_|CONDA_)[^=]+')
@@ -343,24 +292,14 @@ echo "OpenDesign on http://127.0.0.1:$PORT (bubblewrap sandbox, Ctrl-C to stop)"
 echo "  workspace  $WORKSPACE"
 echo "  state      $OD_STATE (shared by every workspace)"
 
-# Mount order is load-bearing, exactly as in bwrap-pi.sh:
-#   * read-only extra binds come before $WK_ARGS, so the workspace wins inside
-#     itself;
-#   * the guards and the whole design prefix are re-bound read-only *after* the
-#     workspace, so neither can be modified even when this repository is the
-#     workspace;
-#   * the packaged Pi tree is bound over the prefix afterwards and read-write,
-#     for the same reason bwrap-pi.sh binds it that way: Pi writes at runtime —
-#     ~/.pi/agent/npm and models-store.json go through it on every
-#     `pi --list-models` — and a read-only tree makes those writes fail. What
-#     must survive an environment reinstall is bound from the host on top of it:
-#     auth, trust, settings, models, caveman and sessions;
-#   * ~/.pi/agent/intercom is a fresh tmpfs, so the pi-intercom broker and its
-#     socket stay private to this namespace.
-#   * ~/.od is OpenDesign's state root, bound read-write last: it is product
-#     state rather than a credential, it is deliberately the same directory for
-#     every workspace, and being mounted after --tmpfs /home is what makes it
-#     survive the tmpfs that hides the rest of the host's home directory.
+# Mount order is load-bearing, as in bwrap-pi.sh: read-only extra binds come
+# before $WK_ARGS so the workspace wins inside itself; the guards and the design
+# prefix are re-bound read-only after it; the packaged Pi tree is bound over the
+# prefix read-write because Pi writes ~/.pi/agent/npm and models-store.json on
+# every `pi --list-models`, with auth, trust, settings, models, caveman and
+# sessions bound from the host on top of it. ~/.pi/agent/intercom is a fresh
+# tmpfs, keeping the pi-intercom broker private to this namespace. ~/.od is
+# mounted after --tmpfs /home so it survives the tmpfs hiding the host's home.
 exec bwrap \
   --ro-bind / / \
   --dev /dev \

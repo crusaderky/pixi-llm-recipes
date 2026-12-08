@@ -1,8 +1,6 @@
 #!/bin/bash
-# Update ~/.pi/agent/settings.json in place: replace the 'packages' section
-# with the same section from $CONDA_PREFIX/home/.pi/agent/settings.json, and
-# ensure 'defaultTools' includes +codemode (without dropping other entries).
-
+# Replace the 'packages' section of ~/.pi/agent/settings.json with the packaged
+# one, and ensure 'defaultTools' includes +codemode.
 set -o errexit
 set -o nounset
 
@@ -13,10 +11,7 @@ if [ ! -f "$HOME_CFG" ]; then
   echo '{}' > "$HOME_CFG"
 fi
 
-# Merge the packages block from CONDA_CFG into HOME_CFG, and make sure
-# defaultTools keeps the +codemode entry.
-# Use node (always present, as pi itself needs it) instead of jq,
-# which is not packaged for Windows on conda-forge.
+# node instead of jq, which is not packaged for Windows on conda-forge.
 node -e '
 const fs = require("fs");
 const [condaCfg, homeCfg] = process.argv.slice(1);

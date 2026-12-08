@@ -3,17 +3,15 @@ set -o errexit
 set -o pipefail
 
 # Stop Maya. SIGTERM is what it expects: maya.py stops the server and the engine with itself
-# (the pid file start.sh writes holds that process). A Maya started from another conda
-# env -- or before the pid file existed -- is still found by its command line, which names the
-# writable app tree in ~/.cache and the engine beside it.
+# (the pid file start.sh writes holds that process). A Maya started from another conda env
+# -- or before the pid file existed -- is still found by its command line.
 
 PIDFILE="${CONDA_PREFIX}/opt/maya/maya.pid"
 # the broker (maya.py) and the engine it runs (build/maya-hy4, or another build*/ folder)
 PATTERN='opt/maya/(maya\.py|build[^/]*/maya)'
 
-# The pid file sits in the (shared) prefix, so a server started inside another PID namespace
-# -- a pi sandbox -- leaves a pid that means a different process here. Killing by pid alone
-# would then hit a stranger, so the command line has to match too.
+# The pid file sits in the shared prefix, so a pid written inside another PID namespace (a pi
+# sandbox) can name a different process here: the command line has to match too.
 is_maya() {
     tr '\0' ' ' < "/proc/${1}/cmdline" 2> /dev/null | grep -qE "${PATTERN}"
 }

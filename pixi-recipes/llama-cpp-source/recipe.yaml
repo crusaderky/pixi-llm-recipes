@@ -24,57 +24,32 @@ context:
   fork: crusaderky/llama.cpp
   version: crusaderky-b13046
 
-  # The active backend is selected via the `backend` matrix in variants.yaml
-  # and exposed to consumers as a build `flag` (see pixi.toml).
+  # The backend is selected via the `backend` matrix in variants.yaml and
+  # exposed to consumers as a build `flag` (see pixi.toml).
   backend: ${{ backend }}
 
-  # Root of the system ROCm install to build against. ROCm 10 lives in a
-  # versioned, self-contained prefix and registers Debian alternatives for
-  # /opt/rocm/{bin,lib,...} and /usr/bin/hip*, so a bare `hipconfig` already
-  # resolves here — but that is an alternatives *priority*, not a pin; it flips
-  # if a second ROCm is installed, and it is registered by the per-arch
-  # `amdrocm-core10.0-<gfx>` metapackage alone, so a minimal install (such as
-  # CI's) has the versioned prefix and no /opt/rocm/{bin,lib} at all. Name the
-  # prefix explicitly so the build is reproducible. Override with e.g.
-  # `LLAMA_ROCM_PATH=/usr pixi install -e llamacpp-source-rocm` to build
-  # against Ubuntu's archive ROCm 7.1 instead.
-  # Only consumed by the rocm backend; harmless for the others.
+  # Root of the system ROCm install. Named explicitly because /usr/bin/hipconfig
+  # resolves through Debian alternatives priority, not a pin. Override with
+  # `LLAMA_ROCM_PATH=/usr pixi install -e llamacpp-source-rocm` to build against
+  # Ubuntu's archive ROCm 7.1. Only consumed by the rocm backend.
   rocm_path: ${{ env.get("LLAMA_ROCM_PATH", default="/opt/rocm/core-10.0") }}
 
-  # Semicolon-separated AMDGPU gfx targets to compile device code for. Defaults
-  # to Strix Point gfx1150 iGPU. Override for other GPUs (or a broadly-supported
-  # arch on CI) with e.g. `LLAMA_GPU_TARGETS=gfx1100 pixi install -e
-  # llamacpp-source-rocm`; note that AMD's repo splits device code per
-  # architecture, so another target also needs the matching
-  # `amdrocm-core10.0-<gfx>` apt package installed. Only consumed by the rocm
-  # backend; harmless for the others.
+  # Semicolon-separated AMDGPU gfx targets. Another target also needs the
+  # matching `amdrocm-core10.0-<gfx>` apt package, since AMD splits device code
+  # per architecture. Only consumed by the rocm backend.
   gpu_targets: ${{ env.get("LLAMA_GPU_TARGETS", default="gfx1150") }}
 
-  # Which compute capabilities to compile CUDA device code for:
-  #   "native" (default) -> the build host's own GPUs, autodetected by CMake;
-  #                         on the RTX 3090 host that is sm_86
-  #   "all"              -> ggml's own portable list, i.e. what a naked cmake
-  #                         build compiles: every supported GPU, ~10 device
-  #                         targets per file, a multi-hour build
-  #   anything else      -> used verbatim as CMAKE_CUDA_ARCHITECTURES, e.g.
-  #                         "native", "86", "86-real", "90a-real;120a-real", or
-  #                         a single arch pinned on CI such as "39"
-  # Override at solve time, e.g.
-  # `LLAMA_CUDA_ARCHS=all pixi install -e llamacpp-source-cuda`.
-  # Only consumed by the cuda backend; harmless for the others.
+  # CUDA compute capabilities: "native" (default) autodetects the build host's
+  # GPUs, "all" keeps ggml's portable list, anything else is passed verbatim as
+  # CMAKE_CUDA_ARCHITECTURES (e.g. "86", "86-real", "39"). Only consumed by the
+  # cuda backend.
   cuda_archs: ${{ env.get("LLAMA_CUDA_ARCHS", default="native") }}
 
-  # ccache comes from conda-forge (see requirements.build) — the build never
-  # depends on a system-wide ccache install. Its cache directory has to be
-  # passed in explicitly: rattler-build points HOME at the throwaway work dir
-  # (.pixi/bld/<pkg>/<hash>/work), so a default `$HOME/.cache/ccache` would be
-  # discarded together with the build tree and every build would start cold.
-  # Defaults to the standard per-user location, which scripts/bwrap-*.sh already
-  # bind read-write into the agent sandboxes.
+  # Passed in explicitly because rattler-build points HOME at the throwaway work
+  # dir, so ccache's default `$HOME/.cache/ccache` would be discarded with it.
   ccache_dir: ${{ env.get("CCACHE_DIR", default=(env.get("HOME", default=env.get("USERPROFILE", default=".")) ~ "/.cache/ccache")) }}
-  # ccache's own 5G default is too small here: one cuda build with
-  # GGML_CUDA_FA_ALL_QUANTS=ON is several GiB of objects on its own, so a couple
-  # of versions would evict each other.
+  # ccache's 5G default is too small: one cuda build with
+  # GGML_CUDA_FA_ALL_QUANTS=ON is several GiB of objects.
   ccache_maxsize: ${{ env.get("CCACHE_MAXSIZE", default="20G") }}
 
 package:
@@ -82,28 +57,19 @@ package:
   version: ${{ version }}
 
 source:
-  # Use `tag:` (not `rev:`) when `version` is a tag name such as `b9754`;
-  # `rev:` expects a commit SHA and rattler-build's git fetch silently leaves
-  # an empty working tree when handed a tag, breaking the build.
+  # `tag:`, not `rev:`: `rev:` expects a commit SHA, and handed a tag
+  # rattler-build's git fetch silently leaves an empty working tree.
   git: https://github.com/${{ fork }}
   tag: ${{ version }}
   # rev: ${{ version }}
   # branch: ${{ version }}
 
   patches:
-    # Suppress -Wunused-parameter. It fires in bulk from the conda CUDA headers
-    # ($PREFIX/targets/x86_64-linux/include/cuda_fp4.hpp), which are included
-    # with -I rather than -isystem, and drowns the build log. There is no CMake
-    # option for it: the flag comes from `list(APPEND WARNING_FLAGS ... -Wextra
-    # ...)` emitted via add_compile_options(), so it lands after CXXFLAGS on the
-    # command line and cannot be overridden from the environment -- the negation
-    # has to be appended to those same lists. Two of them: cmake/common.cmake
-    # (common/src/tools) and ggml/src/CMakeLists.txt (ggml, and ggml-cuda, which
-    # forwards CXX_FLAGS into -Xcompiler).
+    # -Wunused-parameter fires in bulk from the conda CUDA headers, included
+    # with -I rather than -isystem. It cannot be overridden from the
+    # environment, so the negation is appended to the WARNING_FLAGS lists in
+    # cmake/common.cmake and ggml/src/CMakeLists.txt.
     - patches/0003-cmake-suppress-unused-parameter-warnings.patch
-    # b12613's scripts/ui-assets.cmake already validates both the old
-    # bundle[hash].js/css + workbox[hash].js tree and the new SvelteKit
-    # _app/immutable chunks, so no extra UI patch is needed.
 
 build:
   number: 0
@@ -117,28 +83,20 @@ build:
       ROCM_PATH: ${{ rocm_path }}
       CCACHE_DIR: ${{ ccache_dir }}
       CCACHE_MAXSIZE: ${{ ccache_maxsize }}
-  # Expose each backend as a selectable build flag, e.g. `flags = ["cuda"]`.
+  # Each backend is a selectable build flag, e.g. `flags = ["cuda"]`.
   flags:
     - ${{ backend }}
   # `cpu` is the preferred default when no flag is given.
   variant:
     down_prioritize_variant: ${{ 0 if backend == "cpu" else 1 }}
-  # hipBLAS/rocBLAS and the HIP runtime are not available on conda-forge, so
-  # the HIP backend links against the build host's system ROCm install rather
-  # than declaring conda run dependencies — hence the overlinking / missing-DSO
-  # exemptions below. The allowlist only matches ROCm DSOs, so this is a no-op
-  # for the other backends; the `overlinking_behavior: ignore` is likewise
-  # lenient but harmless for them.
+  # hipBLAS/rocBLAS and the HIP runtime are not on conda-forge, so the rocm
+  # backend links against the build host's ROCm — hence the overlinking and
+  # missing-DSO exemptions. Both are no-ops for the other backends.
   #
-  # `rpath_allowlist` is what makes the ROCm 10 layout work. Unlike Ubuntu's
-  # archive ROCm 7.1 (which installs under /usr and is on the default linker
-  # path), ROCm 10 installs under a private prefix and ships no ld.so.conf.d
-  # drop-in, so nothing of it is findable by soname alone. Worse, its
-  # libamdhip64 carries the *same* soname as 7.1's — libamdhip64.so.7 — so with
-  # both installed a ROCm-10-compiled binary would silently bind to the 7.1
-  # runtime instead of failing loudly. build.sh therefore appends
-  # ${ROCM_PATH}/lib to CMAKE_INSTALL_RPATH; allowlist it so rattler-build's
-  # relocation pass keeps it rather than stripping it as prefix-external.
+  # `rpath_allowlist` keeps ${ROCM_PATH}/lib, which build.sh appends to
+  # CMAKE_INSTALL_RPATH: ROCm 10 ships no ld.so.conf.d drop-in, and its
+  # libamdhip64.so.7 has the same soname as Ubuntu's ROCm 7.1, so without the
+  # RPATH a ROCm-10 binary silently binds to the 7.1 runtime.
   dynamic_linking:
     overlinking_behavior: ignore
     missing_dso_allowlist:
@@ -162,9 +120,8 @@ requirements:
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
     - ccache
-    # llama.cpp's CMakeLists requires >=3.14, and build.sh uses `cmake -S . -B
-    # build` (needs >=3.13). An unpinned `cmake` let pixi update pick 3.5.0,
-    # which cannot create the build directory.
+    # llama.cpp's CMakeLists requires >=3.14; build.sh's `cmake -S . -B build`
+    # requires >=3.13.
     - cmake >=3.14
     - ninja
     - pkg-config
@@ -172,9 +129,7 @@ requirements:
       then:
         - cuda-nvcc
         - cuda-version =13.5
-        # ggml-cuda.cu includes <nvml.h> unconditionally; the header ships in
-        # this package under targets/x86_64-linux/include, already on nvcc's
-        # include path in build.sh.
+        # ggml-cuda.cu includes <nvml.h> unconditionally.
         - cuda-nvml-dev
     - if: backend == "vulkan"
       then:

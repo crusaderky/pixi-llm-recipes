@@ -1,33 +1,20 @@
 #!/usr/bin/env python3
 """Run llama-perplexity with KLD over a cross-product of arbitrary CLI options.
 
-Reads a YAML config: a `common:` command prefix, a `baseline:` that creates the
-logits dump, and a `cross-product:` -- a list of lists of option dicts, expanded
-into every union of one dict per list.  Because the dicts hold *arbitrary*
-llama-perplexity options, one sweep can vary the KV-cache quantization
-(`cache-type-k`/`cache-type-v`/`kv-tail-tokens`), the *model* quantization
-(`hf-repo`), or both at once, and the report labels the runs accordingly.
+The YAML config holds a `common:` command prefix, a `baseline:` combo that
+creates the logits dump, and a `cross-product:` of lists of option dicts
+expanded into every union of one dict per list.  The dicts hold *arbitrary*
+llama-perplexity options, so one sweep can vary the KV cache
+(`cache-type-k`/`cache-type-v`/`kv-tail-tokens`), the model (`hf-repo`), or
+both.
 
-The baseline is run twice: first without --kl-divergence to generate the
-logits file, then with --kl-divergence against its own logits to measure the
-true KLD / top-1 noise floor and the reference speed (no dump I/O).
-Streams subprocess output to the log file in real-time, one line at a time.
-
-Watches for the perplexity ETA line (e.g. "perplexity: 16.34 seconds per
-pass - ETA 5.43 minutes").  Aborts non-baseline runs whose ETA exceeds
-max_eta_factor * baseline ETA.
-
-Every run is preceded in the log by `#`-prefixed provenance: the
-`llama-perplexity --version` string and the size / mtime / header hash of each
-model shard.  A sweep is only meaningful while the binary stays fixed and each
-model's weights stay fixed, and both can change under a multi-day sweep (a
-rebuild between runs, or `--hf-repo` re-resolving a re-uploaded quant).  Such a
-change shows up as an unexplained KLD offset against the stale
---kl-divergence-base dump -- including on the baseline rerun, whose KLD should
-be ~0 -- so it must be visible in the log.  The recorded shard sizes are also
-what the report sums into the weight half of its VRAM cost axis, minus the
-`lazy=` bytes of any tensor llama.cpp reads from disk on demand rather than
-keeping resident (the n-gram embedding table of `gemma4` / `qwen4exp`).
+The baseline runs twice: without --kl-divergence to write the logits file, then
+with it against its own logits to measure the KLD / top-1 noise floor and the
+reference speed.  Output streams to the log in real time; non-baseline runs
+whose ETA exceeds max_eta_factor * baseline ETA are aborted.  Each run is
+preceded by `#` provenance -- the binary version and the size / mtime / header
+hash of each shard -- because a rebuild or a re-uploaded quant under a multi-day
+sweep shows up only as an unexplained KLD offset against the stale dump.
 
 Usage:
     pixi r perplexity -c perplexity.yaml [-o perplexity.log] [--dry-run]
@@ -60,27 +47,18 @@ Config YAML example:
     max_eta_factor: 4.0
 
 Option keys are llama.cpp flag names without the leading dashes, emitted as
-`--<key> <value>`, so use the *long* spelling (`hf-repo`, not `hf`) -- the short
-ones are accepted and rewritten, since llama.cpp's dash count is not derivable
-from the flag name.  A `label:` key is the one exception: it is not passed to
-llama-perplexity but written to the log as a `# LABEL: ...` comment, which
-overrides the report's own label for that run.
+`--<key> <value>`; the short spellings are accepted and rewritten.  `label:` is
+the exception: it is logged as a `# LABEL: ...` comment instead of passed to
+llama-perplexity, and overrides the report's label for that run.
 
 Keys must not collide across the lists of one cross-product (`label:` excepted:
-those join with `|` in list order -- so label either every list of a product or
-none of them, or the runs of an unlabelled list end up sharing a label with
-their siblings).  Combos that make no sense are dropped
-automatically: asymmetric KVarN (symmetric-only), a non-zero tail on an exact
-f16/f16 cache, and a value cache more precise than the key cache.  `include`
-entries are exempt from those three -- an explicit request is intentional -- but
-not from `exclude`.
+those join with `|` in list order).  Dropped automatically: asymmetric KVarN, a
+non-zero tail on an exact f16/f16 cache, a value cache finer than the key cache.
+`include` entries are exempt from those three but not from `exclude`.
 
-A run already in the log is skipped, and "already in the log" ignores every
-option that steers *where* the work runs rather than what it measures --
-`-ngl`, `--fit`/`--fit-target`, `--device`, `--threads`, `--load-mode`, the rest
-of `perplexity_common.PLACEMENT_KEYS`.  A sweep spanning days outlives the
-offload policy it started under, and re-running a week of measurements because
-`-ngl 99` moved into `--fit-target 4096` measures nothing new.  Delete a run's
+A run already in the log is skipped, ignoring every option in
+`perplexity_common.PLACEMENT_KEYS` (`-ngl`, `--fit-target`, `--device`, ...),
+which steers where the work runs rather than what it measures.  Delete a run's
 block from the log to force it to run again.
 """
 
@@ -119,37 +97,27 @@ from perplexity_common import (
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-# Bytes hashed from the head of each model shard for the per-run provenance
-# line.  Hashing whole files is impractical (weights run to tens of GiB) and
-# unnecessary: the GGUF header and all metadata live at the start of shard 1,
-# which is where a silently swapped model shows up -- a re-uploaded quant is a
-# fresh file, and even a metadata-only patch (rope/context hparams) rewrites
-# only those first few KiB.
+# Bytes hashed from the head of each model shard for provenance.  The GGUF
+# header and all metadata live at the start of shard 1, where a silently swapped
+# model shows up; hashing tens of GiB of weights is not needed.
 HASH_BYTES = 1 << 20
 
-# Regex to extract ETA from perplexity/kl_divergence progress lines.
-# Baseline runs emit "perplexity:", non-baseline emit "kl_divergence:".
-# Captures everything after "ETA " for flexible duration parsing.
-# Matches lines like:
-#   srv   58.206.857.490 I perplexity:  16.34 seconds per pass - ETA 5.43 minutes
-#   srv   18.58.652.966 I kl_divergence: 1131.01 seconds per pass - ETA 6 hours 17.00 minutes
-#   perplexity:  16.34 seconds per pass - ETA 5.43 minutes
+# ETA from a progress line.  Baseline runs emit "perplexity:", KLD runs
+# "kl_divergence:".  Captures everything after "ETA ", e.g. "6 hours 17.00
+# minutes".
 ETA_RE = re.compile(
     r"(?:perplexity|kl_divergence):\s+[\d.]+\s+seconds per pass\s+-\s+ETA\s+(.+)"
 )
 
-# Parse individual duration components inside an ETA string.
-# Handles "6 hours 17.00 minutes", "5.43 minutes", "30 seconds".
+# Individual duration components inside an ETA string.
 _ETA_PART_RE = re.compile(r"([\d.]+)\s*(hours?|minutes?|seconds?)")
 
 # The one option key that never reaches llama-perplexity.
 LABEL_KEY = "label"
 
-# Options that every run of a sweep must agree on, because all of them are
-# compared against a single --kl-divergence-base dump: the corpus, the chunk
-# size and the chunk count fix that dump's contents, so varying one of them
-# makes the comparison meaningless (llama-perplexity rejects the mismatch
-# anyway).  They belong in `common:`.
+# Options every run of a sweep must agree on: they fix the contents of the single
+# --kl-divergence-base dump every run is compared against.  They belong in
+# `common:`.
 INVARIANT_KEYS = frozenset({"file", "ctx-size", "chunks", "kl-divergence-base"})
 
 
@@ -158,20 +126,16 @@ _OPTION_NAME_RE = re.compile(r"^[A-Za-z0-9][\w.-]*$")
 
 
 class ConfigError(ValueError):
-    """The YAML config is wrong. Reported to the user as a message, not a
-    traceback (see ``main``), because every instance is a "fix your YAML"."""
+    """The YAML config is wrong; reported as a message, not a traceback."""
 
 
 def is_kvarn(quant: str) -> bool:
     return quant.startswith("kvarn")
 
 
-# Cache types ordered from most to least precise (bits-per-value descending),
-# derived from the shared bpw table so the two can never drift apart. Used to
-# drop combos where the value cache is more precise than the key cache (v > k),
-# which is not a useful trade-off. Types absent from BPW are never dropped by
-# the v > k rule. Equal-bpw types (e.g. q4_0 / iq4_nl) are ordered by their BPW
-# insertion order, so one of the two arbitrarily counts as "more precise".
+# Cache types most to least precise, from the shared bpw table so the two cannot
+# drift apart.  Used to drop combos whose value cache is finer than the key
+# cache; types absent from BPW are never dropped.
 QUANT_PRECISION = sorted(BPW, key=BPW.__getitem__, reverse=True)
 _PRECISION_RANK = {q: i for i, q in enumerate(QUANT_PRECISION)}
 
@@ -181,12 +145,9 @@ Value = str | bool
 
 
 def _fmt_value(v: Any) -> Value:
-    """Normalise a YAML option value.
-
-    Booleans stay booleans -- a bare flag, or no flag at all -- and everything
-    else becomes the string the CLI will carry, which is also what makes an
-    `exclude:` entry of `1024` match a logged `1024`.
-    """
+    """Normalise a YAML option value: booleans stay booleans (a bare flag, or no
+    flag at all), everything else becomes the string the CLI carries -- which is
+    also what makes an `exclude:` entry of `1024` match a logged `1024`."""
     if isinstance(v, bool):
         return v
     if v is None:
@@ -197,12 +158,9 @@ def _fmt_value(v: Any) -> Value:
 class Combo:
     """One sweep point: the CLI options that distinguish it from the others.
 
-    Keys are canonical (dash-free, long-spelling) llama.cpp flag names; values
-    are strings, or True for a flag that takes none.  ``label`` is held apart:
-    it is logged as a comment rather than passed to llama-perplexity, and two
-    combos differing only by label are the same run.  So are two combos
-    differing only by an option in :data:`~perplexity_common.IGNORED_KEYS` --
-    ``--fit-target`` and friends steer the offload, not the measurement.
+    ``label`` is held apart: it is logged as a comment rather than passed to
+    llama-perplexity.  Two combos differing only by label, or only by an option
+    in :data:`~perplexity_common.IGNORED_KEYS`, are the same run.
     """
 
     __slots__ = ("args", "label")
@@ -217,9 +175,9 @@ class Combo:
         label = ""
         for key, value in d.items():
             if not _OPTION_NAME_RE.match(canon(str(key))):
-                # `{a: 1, b = 2}` is a YAML flow mapping whose second entry is
-                # the *key* "b = 2" with no value, which would otherwise sail
-                # through as a flag and reach llama-perplexity as three tokens.
+                # `{a: 1, b = 2}` is a YAML flow mapping whose second entry is the
+                # key "b = 2" with no value, which would reach llama-perplexity as
+                # three tokens.
                 raise ConfigError(
                     f"{where}: {key!r} is not an option name"
                     + (
@@ -241,13 +199,10 @@ class Combo:
 
     @property
     def key(self) -> frozenset[tuple[str, Value]]:
-        """Run identity: the options, order-insensitive, minus the label and the
-        ones that measure nothing (:data:`~perplexity_common.IGNORED_KEYS`).
-
-        The same notion of identity as :func:`~perplexity_common.cmd_signature`,
-        which is what decides whether the log already holds this run -- so a
-        combo the sweeper considers distinct is a combo it can also find again.
-        """
+        """Run identity: the options, order-insensitive, minus the ones that
+        measure nothing.  The same notion of identity as
+        :func:`~perplexity_common.cmd_signature`, which decides whether the log
+        already holds this run."""
         return frozenset((k, v) for k, v in self.args.items() if k not in IGNORED_KEYS)
 
     def __eq__(self, other: object) -> bool:
@@ -257,14 +212,9 @@ class Combo:
         return hash(self.key)
 
     def __str__(self) -> str:
-        """How the run is named in progress, [SKIP] and [ABORT] messages.
-
-        Only the options that identify it: an ``-ngl`` or a ``--fit-target``
-        neither distinguishes this run from another nor changes what it measures
-        (:data:`~perplexity_common.IGNORED_KEYS`), so printing it just makes the
-        lines harder to compare.  The full command line is logged verbatim, and
-        ``--dry-run`` prints it, so nothing is hidden.
-        """
+        """How the run is named in progress, [SKIP] and [ABORT] messages: only
+        the options that identify it.  The full command line is logged verbatim
+        and printed by ``--dry-run``."""
         if self.label:
             return self.label
         shown = " ".join(
@@ -288,19 +238,14 @@ class Combo:
         return " ".join(parts)
 
     def matches(self, pattern: Combo) -> bool:
-        """Whether every option of *pattern* is present here with the same value.
-
-        This is what makes `exclude: [{cache-type-k: q4_0}]` drop every combo
-        with that key cache, whatever its value cache, tail or model.
-        """
+        """Whether every option of *pattern* is present here with the same value:
+        what makes `exclude: [{cache-type-k: q4_0}]` drop every combo with that
+        key cache, whatever its value cache, tail or model."""
         return all(self.args.get(k) == v for k, v in pattern.args.items())
-
-    # --- combos that make no sense -----------------------------------------
 
     def _cache_types(self, base: dict[str, Value]) -> tuple[str, str, int]:
         """Effective (K type, V type, tail): ``common:`` overlaid with the combo,
-        so a cache type pinned in ``common:`` is still seen, and llama.cpp's own
-        defaults fill in the rest."""
+        llama.cpp's own defaults filling in the rest."""
         eff: dict[str, Value] = {**base, **self.args}
         k, v, tail = (
             eff.get("cache-type-k", "f16"),
@@ -314,13 +259,9 @@ class Combo:
         )
 
     def nonsense(self, base: dict[str, Value]) -> str:
-        """Why this combo is not worth running, or "" if it is.
-
-        * asymmetric KVarN -- KVarN is symmetric-only,
-        * a non-zero tail on a fully-exact f16/f16 cache,
-        * a value cache more precise than the key cache (v > k); cache types
-          absent from the bpw table are never flagged by this one.
-        """
+        """Why this combo is not worth running, or "" if it is: asymmetric
+        KVarN, a non-zero tail on a fully-exact f16/f16 cache, or a value cache
+        more precise than the key cache."""
         k, v, tail = self._cache_types(base)
         if (is_kvarn(k) or is_kvarn(v)) and k != v:
             return "asymmetric KVarN"
@@ -336,7 +277,7 @@ class PerplexityConfig(BaseModel):
     """Config schema for the perplexity sweep."""
 
     # extra="forbid" rejects unknown top-level keys; the option dicts inside
-    # baseline / cross-product / include / exclude are deliberately free-form.
+    # baseline / cross-product / include / exclude stay free-form.
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     common: str = Field(description="llama-perplexity command prefix")
@@ -427,14 +368,10 @@ class PerplexityConfig(BaseModel):
     def combos(self) -> list[Combo]:
         """The ordered run list: baseline, then cross-product, then `include`;
         minus `exclude`, minus (cross-product only) combos that make no sense.
-
-        The baseline comes first and is exempt from both filters: it creates the
-        logits dump, so the sweep is nothing without it.
-        """
+        The baseline is exempt from both filters: it creates the logits dump."""
         base = self.common_args
         exclude = [Combo.from_yaml(e, "exclude") for e in self.exclude]
-        # Insertion-ordered, keyed by run identity: a combo reached twice (by
-        # the cross-product and by `include`, say) is run once, keeping the
+        # Keyed by run identity: a combo reached twice is run once, keeping the
         # first spelling but adopting an explicit label from either.
         out: dict[frozenset[tuple[str, Value]], Combo] = {}
 
@@ -487,18 +424,7 @@ class PerplexityConfig(BaseModel):
 
 
 def parse_eta_minutes(line: str) -> float | None:
-    """Parse ETA from a perplexity/kl_divergence progress line, return minutes.
-
-    Extracts lines matching::
-
-        perplexity:  <float> seconds per pass - ETA <float> <unit>
-        kl_divergence:  <float> seconds per pass - ETA <float> hours <float> minutes
-
-    Handles compound ETA like ``6 hours 17.00 minutes``
-    and simple ``5.43 minutes`` / ``30 seconds``.
-
-    Returns ETA in minutes, or None if line does not match.
-    """
+    """ETA in minutes from a perplexity/kl_divergence progress line, or None."""
     m = ETA_RE.search(line)
     if not m:
         return None
@@ -521,13 +447,9 @@ def parse_eta_minutes(line: str) -> float | None:
 def find_logits_run(
     logfile: pathlib.Path, signature: frozenset[tuple[str, Value]]
 ) -> tuple[float | None, bool] | None:
-    """The logits-dump run matching *signature*, if the log has one.
-
-    Returns ``(ETA in minutes or None, completed)``, or None when the log holds
-    no such run -- which is how a dump left behind by a *different* sweep is
-    caught.  The dump run is the one *without* ``--kl-divergence``; its ETA is
-    the abort threshold until the baseline rerun supersedes it.
-    """
+    """``(ETA in minutes or None, completed)`` of the logits-dump run matching
+    *signature*, or None when the log holds none -- which is how a dump left
+    behind by a different sweep is caught."""
     if not logfile.exists():
         return None
     for run in iter_runs(logfile.read_text()):
@@ -542,11 +464,9 @@ def find_logits_run(
 
 
 def llama_cache_dir() -> pathlib.Path:
-    """Hugging Face hub cache directory that llama.cpp downloads ``-hf`` into.
-
-    Mirrors ``get_cache_directory()`` in llama.cpp's ``common/hf-cache.cpp``,
-    including the env var precedence.
-    """
+    """Hugging Face hub cache directory that llama.cpp downloads ``-hf`` into;
+    mirrors ``get_cache_directory()`` in ``common/hf-cache.cpp``, env var
+    precedence included."""
     for var, suffix in (
         ("LLAMA_CACHE", ""),
         ("HF_HUB_CACHE", ""),
@@ -581,21 +501,10 @@ def hf_endpoint() -> str:
 def hf_repo_files(repo: str, token: str = "") -> tuple[str, ...]:
     """Every file of *repo* on the Hub, in the order llama.cpp sees them.
 
-    The **repository listing is what a `:quant` tag resolves against** -- not the
-    local cache.  ``hf_cache::get_repo_files`` fetches
-    ``api/models/<repo>/tree/<commit>?recursive=true`` and
-    ``find_best_model`` takes the first entry the tag matches, so a file this
-    machine has not downloaded yet still outranks one it has.  Resolving against
-    the cache alone gets that backwards exactly when it matters -- the first run
-    on a new quant, when the cache holds only the *previous* quants -- and then
-    names a sibling the run never loads.
-
-    Returns () on any failure, and the caller falls back to the cache.  That
-    fallback is wrong only while the real file is missing: once it is downloaded
-    it sorts at or before every other cached match (it precedes them in the
-    repo listing, which the cache is a subset of), so the post-run provenance is
-    right either way.  Memoised for the process: one request per repo, not one
-    per run.
+    The `:quant` tag resolves against the repository listing, not the local
+    cache: ``find_best_model`` takes the first listing entry the tag matches, so
+    a file this machine has not downloaded yet outranks one it has.  Returns ()
+    on any failure and the caller falls back to the cache.
     """
     url = f"{hf_endpoint()}api/models/{repo}/tree/main?recursive=true"
     request = urllib.request.Request(url)
@@ -610,8 +519,8 @@ def hf_repo_files(repo: str, token: str = "") -> tuple[str, ...]:
             if isinstance(e, dict) and e.get("type") == "file"
         )
     except (OSError, ValueError, KeyError, TypeError) as e:
-        # Provenance must never abort a multi-day sweep, nor stall it: a failure
-        # is memoised too, so a dead network costs one timeout, not 273.
+        # Memoised with the result, so a dead network costs one timeout per repo
+        # rather than one per run.
         print(f"  WARNING: could not list {repo} on the Hub ({e})", file=sys.stderr)
         return ()
 
@@ -626,18 +535,10 @@ def hf_token(args: dict[str, Value]) -> str:
 def resolve_model_files(cmd: str) -> list[pathlib.Path]:
     """Model files that *cmd* will load.
 
-    ``--model`` is taken verbatim (plus its sibling shards).  For ``--hf-repo``
-    the ``:quant`` tag is resolved the way llama.cpp resolves it
-    (:func:`~perplexity_common.select_model_files`) against the **repository
-    listing** (:func:`hf_repo_files`), and the winner is then looked up in the
-    local cache: one model per snapshot, not every file the tag appears in.  Two
-    snapshots of one repo in the cache still yield two answers, the weights
-    having moved under the sweep, which is what provenance is for.
-
-    ``--offline`` drops the request, because llama.cpp is then resolving against
-    the cache too (``common_download_get_hf_plan`` falls back to
-    ``get_cached_files``), which makes the cache the right answer rather than an
-    approximation of one.
+    ``--model`` is taken verbatim plus its sibling shards.  ``--hf-repo``
+    resolves its ``:quant`` tag against the repository listing, then looks the
+    winner up in the local cache; ``--offline`` drops the request, because
+    llama.cpp is then resolving against the cache too.
     """
     args = parse_cmd_args(cmd)
 
@@ -649,16 +550,13 @@ def resolve_model_files(cmd: str) -> list[pathlib.Path]:
         return []
     repo, _, quant = spec.partition(":")
     # HF hub layout: models--<org>--<repo>/snapshots/<commit>/[<quant>/]*.gguf,
-    # symlinked into blobs/.  The commit in the path is itself provenance.
+    # symlinked into blobs/.
     repo_dir = llama_cache_dir() / f"models--{repo.replace('/', '--')}"
-    # Sorted, because listing order is what decides between two files a tag
-    # matches, and the Hub lists a repo in name order.
+    # Sorted: listing order decides between two files a tag matches, and the Hub
+    # lists a repo in name order.
     files = sorted(repo_dir.glob("snapshots/*/**/*.gguf"))
-    # Resolving to nothing means the requested weights are not in the cache yet
-    # -- this run is about to download them -- so the honest answer is nothing,
-    # and the post-run provenance will describe what arrived.  Falling back to
-    # the unfiltered set here instead would attribute every *other* quant of the
-    # repo to this run, which the report then sums into its weight figure.
+    # Nothing matched means this run is about to download the weights; falling
+    # back to the unfiltered set would charge every other quant to this run.
     if isinstance(hf_file := args.get("hf-file"), str):
         # `--hf-file` names one shard; llama.cpp still loads the whole split.
         named = next((f for f in files if f.name == hf_file), None)
@@ -668,8 +566,7 @@ def resolve_model_files(cmd: str) -> list[pathlib.Path]:
     if not listing:
         return [pathlib.Path(p) for p in select_model_files(map(str, files), quant)]
     # Selected on the Hub's listing, reported from the cache: a name the tag wins
-    # but this machine has not downloaded is simply absent, which is the whole
-    # point -- provenance describes bytes on disk, and there are none yet.
+    # but this machine has not downloaded is absent on purpose.
     wanted = set(select_model_files(listing, quant))
     return [f for f in files if _repo_relative(f) in wanted]
 
@@ -686,14 +583,9 @@ def _repo_relative(path: pathlib.Path) -> str:
 def model_identity(args: dict[str, Value]) -> tuple[Any, ...]:
     """*Which weights* a run loads, as a comparable key.
 
-    Two runs sharing this and differing in nothing else are the same
-    measurement, however differently their command lines name the model.  That
-    is not a hypothetical: llama.cpp resolves a `:quant` tag by substring, so
-    one file answers to several tags, and a repo publishing mixed quants makes
-    that the rule rather than the exception.
-
-    Falls back to the tag when the repo cannot be listed, which keeps a sweep
-    running offline -- it just cannot detect a collision it can no longer see.
+    llama.cpp resolves a `:quant` tag by substring, so one file answers to
+    several tags; two runs sharing this key are the same measurement.  Falls
+    back to the tag when the repo cannot be listed.
     """
     if isinstance(path := args.get("model"), str):
         return ("model", path)
@@ -703,7 +595,7 @@ def model_identity(args: dict[str, Value]) -> tuple[Any, ...]:
     listing = hf_repo_files(repo, hf_token(args))
     if isinstance(hf_file := args.get("hf-file"), str):
         # Expanded to the whole split, so pinning shard 1 and letting a tag
-        # resolve to it come out equal rather than as two spellings of one run.
+        # resolve to it come out equal.
         return (
             "hf",
             repo,
@@ -717,9 +609,8 @@ def model_identity(args: dict[str, Value]) -> tuple[Any, ...]:
 def tag_candidates(repo: str, tag: str, token: str = "") -> list[str]:
     """Every model file in *repo* that ``:tag`` matches, best first.
 
-    Length is the tie-break for the "did you mean" hint: of the files whose own
-    quant name ends in the tag, the shortest is the one actually named after it
-    (`…-IQ3_XXS.gguf` rather than `…-IQ3_S-IQ3_XXS.gguf`).
+    Length is the tie-break for the "did you mean" hint: of the files ending in
+    the tag, the shortest is the one named after it.
     """
     pattern = re.compile(re.escape(tag) + "[.-]", re.IGNORECASE)
     return [p for p in hf_repo_files(repo, token) if pattern.search(p)]
@@ -736,15 +627,10 @@ def _model_spelling(combo: Combo, base: dict[str, Value]) -> str:
 def drop_model_collisions(combos: list[Combo], base: dict[str, Value]) -> list[Combo]:
     """Drop combos that differ from a kept one only by a tag naming the same file.
 
-    Running both measures one model twice and reports it as two, which is worse
-    than losing the run: the report draws two series with identical numbers, and
-    the sweep spends hours proving a model equals itself.
-
-    The survivor is the combo whose tag is **unambiguous** -- the one matching a
-    single file of the repo -- because that is the tag that says what it loads.
-    The others are reported with the ``hf-file:`` that would have measured the
-    quant their tag names, since that, not a different tag, is the way to ask
-    for it.
+    Running both reports one model as two.  The survivor is the combo whose tag
+    is **unambiguous** (matching a single file of the repo); the others are
+    reported with the ``hf-file:`` that would have measured the quant their tag
+    names.
     """
 
     def spec_of(combo: Combo) -> str:
@@ -769,8 +655,7 @@ def drop_model_collisions(combos: list[Combo], base: dict[str, Value]) -> list[C
 
     dropped: set[int] = set()
     # Reported per (repo, tag), not per combo: one tag collides across every KV
-    # setting of the sweep, and nine identical complaints bury the one that
-    # matters.  Value is (how the keeper spells it, the files both load).
+    # setting of the sweep.
     collisions: dict[tuple[str, str], tuple[str, tuple[str, ...], str]] = {}
     for (identity, _), members in groups.items():
         if len(members) < 2:
@@ -788,9 +673,8 @@ def drop_model_collisions(combos: list[Combo], base: dict[str, Value]) -> list[C
         loads = ", ".join(files) if isinstance(files, tuple) else str(files)
         named = repo + (spelling if spelling.startswith(":") else f" {{{spelling}}}")
         print(f"[DROP] {named} loads {loads or '?'}, the same as {kept_as}")
-        # The file actually named after the tag, if the repo ships one: of the
-        # candidates ending in `-<tag>.gguf` the shortest is the one whose own
-        # quant is the tag, rather than one that merely ends with it.
+        # Of the candidates ending in `-<tag>.gguf`, the shortest is the one
+        # named after the tag rather than one that merely ends with it.
         named = [
             p
             for p in tag_candidates(repo, tag)
@@ -806,12 +690,8 @@ def drop_model_collisions(combos: list[Combo], base: dict[str, Value]) -> list[C
 
 
 def file_provenance(path: pathlib.Path, lazy: int = 0) -> str:
-    """Size, mtime and header hash of one model file.
-
-    *lazy* is how much of ``size`` llama.cpp reads from disk on demand instead of
-    keeping resident (see :func:`lazy_bytes_by_shard`); recorded only when
-    non-zero, so a log of ordinary models is unchanged.
-    """
+    """Size, mtime and header hash of one model file; *lazy* is recorded only
+    when non-zero."""
     try:
         st = path.stat()
         with path.open("rb") as f:
@@ -831,31 +711,18 @@ def file_provenance(path: pathlib.Path, lazy: int = 0) -> str:
 def lazy_bytes_by_shard(files: list[pathlib.Path]) -> dict[pathlib.Path, int]:
     """Bytes of each shard that llama.cpp reads from disk on demand.
 
-    A `TENSOR_READ_LAZY` tensor -- today `per_layer_token_embd.weight`, the
-    n-gram / per-layer embedding table of `gemma4` and `qwen4exp` and the one
-    fused Engram table of DeepSeek-V4.1-Flash (`deepseek41`) -- is registered as a
-    byte range in the mmap and its rows are gathered per token; it never joins the
-    resident weights and never reaches VRAM. On Qwen3.8-Flash-Next that is a
-    quarter of the file, so the report has to be able to take it out of the cost
-    axis, and only a header read can say how much it is: the table's quant is the
-    publisher's choice (IQ4_NL in most of unsloth's variants, Q8_0 in two) and
-    follows from neither the file name nor the hparams.
+    A `TENSOR_READ_LAZY` tensor is registered as a byte range in the mmap and its
+    rows are gathered per token; it never joins the resident weights and never
+    reaches VRAM.  Only a header read can say how much it is, since the table's
+    quant is the publisher's choice.
 
-    The architecture lives in the **first** shard's metadata and nowhere else -- a
-    later split carries only its `split.*` keys -- while the tensor itself may sit
-    in any shard, so the merged metadata is matched against each shard's own
-    tensor table. Returns {} for every model with no such tensor, and on any
-    failure: provenance must never abort a multi-day sweep, and a missing `lazy=`
-    only costs the report its split.
-
-    The byte count is the tensor's payload off the header's own **offset column**
-    (`GgufHeader.lazy_bytes`), never a block-size derivation, so a publisher that
-    re-numbered the ggml type ids -- Agention's Gyro trellis types occupy
-    ik_llama.cpp's 144-149 -- still reports the right `lazy=`, and a lazy table
-    that is a shard's only tensor still has a size (the file's total bounds it).
-    It follows that `size=` minus `lazy=` stays the resident weight bytes however
-    the ids are numbered: `size=` is the file's size, which no type table can lie
-    about.
+    The architecture lives in the **first** shard's metadata and nowhere else,
+    while the tensor may sit in any shard, so the merged metadata is matched
+    against each shard's own tensor table.  The byte count comes off the header's
+    own **offset column** (`GgufHeader.lazy_bytes`), never a block-size
+    derivation, so a publisher that re-numbered the ggml type ids still reports
+    the right `lazy=`.  Returns {} on any failure: provenance must never abort a
+    multi-day sweep.
     """
     headers = []
     metadata: dict[str, object] = {}
@@ -888,7 +755,7 @@ def binary_version() -> str:
             check=False,
         )
     except OSError as e:
-        # Let the run itself report a missing binary; don't die before logging.
+        # Let the run itself report a missing binary.
         return f"<unknown: {e.strerror}>"
     # Drop backend chatter (e.g. CUDA init errors on a GPU-less host).
     lines = [
@@ -923,16 +790,9 @@ def run_llama_perplexity(
 ) -> float | None:
     """Run *cmd*, streaming stdout to *logfile* in real-time.
 
-    Watches for the perplexity ETA line.  If *baseline_eta* is provided
-    and the run's ETA exceeds ``baseline_eta * max_eta_factor``, the
-    process is aborted.
-
-    *label* names the run in the progress and abort messages; *log_label* -- set
-    only when the config asked for one -- is written above the command line as a
-    ``# LABEL:`` comment, from which the report takes the run's display name.
-
-    Returns ETA in minutes (or None if no ETA line seen).
-    Returns None for aborted runs.
+    *label* names the run in the progress and abort messages; *log_label* is
+    logged as a ``# LABEL:`` comment for the report.  Returns the ETA in minutes,
+    or None if no ETA line was seen or the run was aborted.
     """
     eta_minutes: float | None = None
     aborted = False
@@ -968,11 +828,9 @@ def run_llama_perplexity(
             eta = parse_eta_minutes(line)
             if eta is not None:
                 eta_minutes = eta
-                # Print ETA line to stdout (line already has trailing \n from readline)
                 sys.stdout.write(f"  {line}")
                 sys.stdout.flush()
 
-                # Abort check for non-baseline runs
                 if (
                     baseline_eta is not None
                     and max_eta_factor > 0
@@ -1001,9 +859,8 @@ def run_llama_perplexity(
             # the provenance below would be glued onto the end of it.
             f.write("\n")
 
-        # The run that downloads the model cannot be described before it starts,
-        # so re-log provenance if it resolved differently afterwards. Silent
-        # when nothing moved, which is every run of a healthy sweep.
+        # The run that downloads its model cannot be described before it starts,
+        # so re-log only if the provenance changed.
         if (after := provenance_lines(cmd)) != provenance:
             f.writelines(line + "\n" for line in after)
 
@@ -1059,8 +916,8 @@ def file_size(path: pathlib.Path) -> str:
 def main() -> None:
     args = parse_args()
     logfile: pathlib.Path = args.output
-    # Every way the config can be wrong lands here, and a traceback would only
-    # bury the message: these are all "fix your YAML" errors.
+    # Every way the config can be wrong lands here; a traceback would only bury
+    # the message.
     try:
         with open(args.config) as f:
             cfg = PerplexityConfig.model_validate(yaml.safe_load(f))
@@ -1083,7 +940,6 @@ def main() -> None:
     if logfile.exists():
         print(f"  {logfile} exists, appending")
 
-    # --- Determine baseline ETA ---
     baseline_eta: float | None = None
     cmd_base = f"{cfg.common} {baseline.cli()}".strip()
 
@@ -1095,7 +951,7 @@ def main() -> None:
         )
         if found is None:
             # A dump left behind by another sweep describes another model, and
-            # every KLD measured against it is then silently meaningless.
+            # every KLD measured against it is silently meaningless.
             print(
                 f"  WARNING: {logfile} holds no logits run matching this "
                 f"baseline. If {logits} was written by a different sweep, "
@@ -1121,9 +977,8 @@ def main() -> None:
         else:
             print("  No ETA line seen for baseline run")
 
-    # --- Run KLD combos (baseline rerun first, then the rest) ---
     # Combos with a --kl-divergence run already in the log (any outcome) are
-    # skipped. Read once: each combo is unique and visited only here.
+    # skipped.  Read once: each combo is unique and visited only here.
     present = {
         run.signature
         for run in (iter_runs(logfile.read_text()) if logfile.exists() else ())
@@ -1142,10 +997,9 @@ def main() -> None:
             continue
 
         if combo == baseline:
-            # Baseline rerun against its own logits: measures the true KLD /
-            # top-1 noise floor and the reference speed without the
-            # logits-dump I/O. Never aborted; its ETA replaces the
-            # logits-writing baseline ETA as the abort threshold.
+            # Baseline rerun against its own logits: the noise floor and the
+            # reference speed without logits-dump I/O.  Never aborted; its ETA
+            # replaces the logits-writing baseline's as the abort threshold.
             print(f"[RUN] {combo} (baseline rerun)")
             rerun_eta = run_llama_perplexity(
                 cmd,

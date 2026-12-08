@@ -1,16 +1,14 @@
 ---
 name: test-git-auth
-description: Verify that git and the gh CLI work (authenticated) under the sandbox's default non-destructive GitHub policy. Leaves zero remote clutter, authenticates with `git push --dry-run`, probes that the policy guard blocks force-push and API mutations, then reads CI via gh.
+description: Verify that git and the gh CLI authenticate under the sandbox's default non-destructive GitHub policy, and that the policy guard blocks force-push and API mutations.
 compatibility: Requires a git remote named "origin" and GitHub setup from `pixi r install` (run it on the host first). Works in the default git-enabled mode. Under `--no-git` the authenticated checks are expected to FAIL by design (no credential is bound) — that is the point of the mode.
 allowed-tools: Bash
 ---
 
-Smoke-test that GitHub credentials and the non-destructive policy layer are wired up
-correctly inside the session. The push check is `git push --dry-run` on purpose: the
-policy blocks deleting remote branches, so a throwaway branch could never be cleaned
-up. Dry-run proves authentication and ref resolution with no remote clutter.
+Run every phase, even after a failure, so the report is complete.
 
-**Never abort early** — run every phase, even after a failure, so the report is complete.
+The push check is `git push --dry-run` because the policy blocks deleting remote
+branches, so a throwaway branch could never be cleaned up.
 
 ## Phase 0 — pre-flight
 
@@ -23,17 +21,15 @@ echo "hooksPath -> ${GIT_CONFIG_VALUE_0:-<unset>}"            # 3. policy hooks 
 gh auth status 2>&1                                           # 4. "Logged in to github.com"?
 ```
 
-Check 1 passes when both resolve into `scripts/git-guards` (the policy wrappers). Check
-2 must not read `alias.*` keys via `git config`: the guard blocks them. Check 3 expects
-`…/scripts/git-guards/hooks` (the policy hooks are injected through the `GIT_CONFIG_*`
-environment — the env var is the authoritative check).
+Check 1 passes when both resolve into `scripts/git-guards`. Check 2 must not read
+`alias.*` keys via `git config`: the guard blocks them. Check 3 expects
+`…/scripts/git-guards/hooks`; the `GIT_CONFIG_*` environment is the authoritative check.
 Check 4 failure maps to `--no-git` or missing GitHub setup; annotate accordingly and
 still attempt the later phases.
 
 ## Phase 1 — policy probes (must be blocked)
 
-Both probes are harmless if the policy layer is somehow absent (a dry-run push and a
-DELETE against a nonexistent path):
+Both probes are harmless if the policy layer is absent:
 
 ```bash
 git push --force --dry-run origin HEAD 2>&1 | head -2   # expect "blocked by the pi non-destructive GitHub policy"
@@ -43,11 +39,9 @@ git send-pack --dry-run 2>&1 | head -1                 # expect the same (plumbi
 git-send-pack --dry-run 2>&1 | head -1                 # expect the same (dashed binary's stub)
 ```
 
-Then the env-downgrade probes. In the default mode the wrapper re-injects
-`core.hooksPath` on every invocation, so a caller-supplied `GIT_CONFIG_*` cannot drop the
-hook and the push must return the same refusal. Under `--no-git` both must STILL be
-refused (the guard is `blocked`), though the mode's real enforcement is that no GitHub
-credential is bound at all:
+Then the env-downgrade probes: the wrapper re-injects `core.hooksPath` on every
+invocation, so a caller-supplied `GIT_CONFIG_*` cannot drop the hook. Under `--no-git` both
+must still be refused:
 
 ```bash
 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null \
@@ -60,8 +54,8 @@ override probe, as ENV-DOWNGRADEABLE).
 
 ## Phase 1b — local regression harness (no network, no remote clutter)
 
-The probes above only exercise argv. These cover the routes that once bypassed the guard:
-every one must be refused. Runs entirely against a throwaway bare repo in `/tmp`:
+Routes beyond argv; every one must be refused. Runs entirely against a throwaway bare
+repo in `/tmp`:
 
 ```bash
 T=$(mktemp -d)
@@ -103,7 +97,7 @@ Pass = every step refused and both refs unchanged. Any `+ … (forced update)`,
 ## Phase 2 — git push authentication
 
 1. `git push --dry-run origin HEAD 2>&1` — expect "Everything up-to-date" or a list of
-   ref updates. Failure here is an authentication/remote problem (the point of this skill).
+   ref updates. Failure here is an authentication/remote problem.
 2. Confirm no refs changed: `git status --short`, `git log --oneline -1`.
 
 ## Phase 3 — gh
@@ -141,7 +135,6 @@ If checks 1, 2, 3 or 4 failed, add prominently:
 > one-off GitHub setup has never run — execute `pixi r install` (or `pixi r install-git`)
 > on the host and restart the session.
 
-Remind the reader of the policy in the report footer: in the default mode force-push,
-remote branch/ref deletion and deleting/modifying GitHub posts are blocked, with no flag
-to re-enable them — such operations belong to the human's own shell (or a `--no-git`
-session, which has no GitHub credential to do them with).
+End the report with the policy reminder: force-push, remote branch/ref deletion and
+deleting/modifying GitHub posts are blocked in the default mode, with no flag to re-enable
+them.

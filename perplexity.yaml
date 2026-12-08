@@ -5,35 +5,30 @@
 # pixi r perplexity-report
 
 # Common flags prepended to every llama-perplexity invocation.
-# The baseline run omits --kl-divergence to create the baseline logits, then is
-# rerun with --kl-divergence against its own logits to measure the noise floor
-# (KLD / top-1) and the reference speed without logits-dump I/O.
-# All other runs append their own flags plus --kl-divergence.
-#
-# --kl-divergence-base is mandatory here, and so is everything that fixes the
-# dump's contents (-f, --ctx-size, --chunks): every run is compared against that
-# one dump, so those may not vary between runs.
+# The baseline run omits --kl-divergence to create the logits dump, then reruns with it
+# against its own logits for the noise floor (KLD / top-1) and the reference speed.
+# --kl-divergence-base and everything that fixes the dump's contents (-f, --ctx-size,
+# --chunks) may not vary: every run is compared against that one dump.
 
 common: >
     llama-perplexity --kl-divergence-base logits.dat
     --ctx-size 8192 -f sample-data/wiki.test.head-2.4k.raw
     -fa on
 
-# Baseline combo that creates the logits dump (no --kl-divergence).
-# Exempt from `exclude` and from the auto-skips: without it there is no sweep.
+# Baseline combo that creates the logits dump (no --kl-divergence). Exempt from
+# `exclude` and from the auto-skips: without it there is no sweep.
 baseline: {hf-repo: ggml-org/Inkling-2-Mini-GGUF:BF16, cache-type-k: f16, cache-type-v: f16, no-op-offload: true, n-cpu-moe: 16}
 
 # Cartesian product of lists of llama-perplexity option dicts, expanded into every union
-# of one dict per list.  Keys are flag names without the leading dashes, emitted as
-# `--<key> <value>`; use the long spelling (`hf-repo`, not `hf`). An option may only be
-# varied by one list: a key appearing in two lists of the same product is a config
-# error. One list here means one run per model file.
+# of one dict per list. Keys are flag names without the leading dashes, emitted as
+# `--<key> <value>`; use the long spelling (`hf-repo`, not `hf`). A key appearing in two
+# lists of the same product is a config error.
 
 cross-product:
   - # ggml-org (BF16 is the baseline above)
     # - {hf-repo: ggml-org/Inkling-2-Mini-GGUF:NVFP4}
     # - {hf-repo: ggml-org/Inkling-2-Mini-GGUF:IQ4_NL}
- 
+
     # unsloth
     # - {hf-repo: unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_XL}
     - {hf-repo: unsloth/Inkling-2-Mini-GGUF:UD-Q4_K_M}
@@ -94,16 +89,13 @@ cross-product:
     - {cache-type-v: q5_0}
     - {cache-type-v: q4_0}
 
-# Extra combos beyond the cross-product, in the same syntax.
-# Unlike the cross-product these are never auto-skipped -- an explicit request
-# is taken as intentional -- but `exclude` still applies to them.
+# Extra combos beyond the cross-product, in the same syntax. Never auto-skipped -- an
+# explicit request is taken as intentional -- but `exclude` still applies to them.
 include: []
 
-# Drop every combo that matches *all* the keys of an entry, whatever its other
-# options: `{cache-type-k: q4_0}` removes every q4_0 key cache, at any V quant,
-# tail or model.
+# Drop every combo that matches *all* the keys of an entry, whatever its other options:
+# `{cache-type-k: q4_0}` removes every q4_0 key cache, at any V quant, tail or model.
 exclude: []
 
-# Abort non-baseline runs whose ETA exceeds baseline_eta * max_eta_factor.
-# Set to 0 to disable the abort check entirely.
+# Abort non-baseline runs whose ETA exceeds baseline_eta * max_eta_factor; 0 disables the check.
 max_eta_factor: 4.0

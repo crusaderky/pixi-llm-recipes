@@ -1,6 +1,6 @@
 ---
 name: update-herdr-file-viewer
-description: Update the herdr-file-viewer conda recipe to the latest GitHub release — bump the pinned version and refresh the SHA-256 digests for the Linux (x86_64) and Windows (x86_64) prebuilt binaries. Use when asked to "update herdr-file-viewer", "bump herdr-file-viewer", or "update the herdr-file-viewer recipe".
+description: Update the herdr-file-viewer conda recipe to the latest GitHub release — bump the pinned version and refresh the SHA-256 digests for the Linux (x86_64) and Windows (x86_64) prebuilt binaries.
 compatibility: Requires network access to github.com / api.github.com. Designed for the pixi-llm-recipes project.
 allowed-tools: Bash Read Edit
 ---
@@ -21,10 +21,9 @@ allowed-tools: Bash Read Edit
    Strip the leading `v`. If it equals the pinned version, report "already at the latest
    version" and stop.
 
-3. Digest both prebuilts. Upstream ships a `SHA256SUMS` asset on every release — take the
-   two pinned digests from it, then re-hash the assets and require agreement. Both steps
-   matter: a digest copied from a build log, or from a different release, breaks only the
-   `windows-latest` jobs, which is exactly how this recipe broke once.
+3. Take both digests from the release's `SHA256SUMS` asset, then re-hash the assets and
+   require agreement. A digest from a build log or from another release breaks only the
+   `windows-latest` jobs.
 
    ```bash
    REL=https://github.com/smarzban/herdr-file-viewer/releases/download/v${latest}
@@ -34,9 +33,9 @@ allowed-tools: Bash Read Edit
    ```
 
    Each `SHA256SUMS` line is `<digest>  <asset>`; the Windows line's asset name carries a
-   leading `*` — a Cygwin/MSYS binary-mode marker, not part of the name. Abort and report
-   if a hash you computed does not match the file. The Windows build verifies the same
-   digest with `certutil -hashfile`, so a mismatch is a build failure, not a warning.
+   leading `*`, a Cygwin/MSYS binary-mode marker that is not part of the name. Abort and
+   report if a computed hash does not match the file: the Windows build verifies the same
+   digest with `certutil -hashfile`, so a mismatch fails the build.
 
    Upstream ships no Linux aarch64 prebuilt — that is why the dependency is gated to
    `linux-64` + `win-64` in `pixi.toml`.

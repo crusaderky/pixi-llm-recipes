@@ -1,15 +1,10 @@
 #!/bin/bash
-# Register the conda-packaged herdr-file-viewer plugin in herdr's plugin
-# registry (~/.config/herdr/plugins.json), pointing at the plugin root shipped
-# under $CONDA_PREFIX. All software (binary, manifest, scripts, example config)
-# stays in $CONDA_PREFIX; only the registry file and the user's per-plugin
-# config.toml live in ~/.config/herdr — no plugin files are copied into ~/.
-#
-# Idempotent: re-runs replace any existing registry entry with the same plugin_id
-# (the conda package owns it) so version/path updates win. Runs from run-herdr.sh
-# before the PIXI/CONDA environment is stripped, so $CONDA_PREFIX and node are
-# available. It also injects (once) the herdr keybindings that summon the viewer
-# into ~/.config/herdr/config.toml, but only when they are not already present.
+# Register the conda-packaged herdr-file-viewer plugin in
+# ~/.config/herdr/plugins.json, pointing at the plugin root under
+# $CONDA_PREFIX; no plugin files are copied into ~/. Re-runs replace an entry
+# with the same plugin_id, so version and path updates win. Also injects the
+# keybindings that summon the viewer into ~/.config/herdr/config.toml when they
+# are not already present.
 set -euo pipefail
 
 PLUGIN_ROOT="${CONDA_PREFIX}/home/.config/herdr/plugins/herdr-file-viewer"
@@ -25,10 +20,8 @@ fi
 REGISTRY_DIR="$(dirname "${REGISTRY}")"
 mkdir -p "${REGISTRY_DIR}"
 
-# Merge the plugin entry into the registry array, replacing any existing entry
-# with the same plugin_id. Use node (always present in the agents env) instead
-# of jq, which is not packaged for Windows on conda-forge. Prints CHANGED only
-# when the registry file actually changes.
+# node instead of jq, which is not packaged for Windows on conda-forge. Prints
+# CHANGED only when the registry file actually changes.
 if node -e '
 const fs = require("fs");
 const [entryFile, pluginRoot, registry] = process.argv.slice(1);
@@ -58,17 +51,13 @@ if (next !== prev) {
     echo "inject-herdr-file-viewer: registered ${PLUGIN_ROOT} in ${REGISTRY}"
 fi
 
-
-# --- inject the herdr keybindings that summon the viewer (once) ---------------------------
-# Append a [[keys.command]] entry only when its plugin action command is not already present
-# in config.toml, so user customizations are never clobbered. TOML appends array-of-tables
-# entries at end-of-file regardless of other [keys] content.
+# Append a [[keys.command]] entry only when its command is not already in
+# config.toml, so user customizations are never clobbered.
 inject_keybinding() {
     local key="$1" cmd="$2" comment="$3"
     if grep -qF "$cmd" "${CONFIG}" 2>/dev/null; then
         return
     fi
-    # Separate from any prior content with a single blank line (don't prepend to an empty file).
     if [ -s "${CONFIG}" ]; then
         printf '\n' >> "${CONFIG}"
     fi
@@ -82,8 +71,7 @@ inject_keybinding() {
 }
 
 mkdir -p "$(dirname "${CONFIG}")"
-# Gnome-terminal notes:
-# - Ctrl+Alt+<letter> requires Ubuntu >=24.10
-# - Ctrl+Shift+F is bound by default to "find"
+# Gnome-terminal: Ctrl+Alt+<letter> requires Ubuntu >=24.10, and Ctrl+Shift+F is
+# bound to "find".
 inject_keybinding "ctrl+f" "herdr plugin action invoke open-file-viewer --plugin herdr-file-viewer"     "herdr-file-viewer: open in a split beside your work"
 inject_keybinding "alt+f"  "herdr plugin action invoke open-file-viewer-tab --plugin herdr-file-viewer" "herdr-file-viewer: open in its own tab"

@@ -1,23 +1,13 @@
 """Shared Strata command-line primitives.
 
-Used by ``run.py`` (which runs Strata's own ``setup.py``), ``help.py`` (which prints every
-flag ``setup.py`` accepts) and ``bench.py`` (which benchmarks whatever the server is
-serving). ``start.sh`` reads it through ``run.py --print <key>``; ``inject-model.sh``
-imports it to list every profile at once.
+Used by ``run.py`` (which runs Strata's own ``setup.py``), ``help.py``, ``bench.py`` and
+``inject-model.sh``; ``start.sh`` reads it through ``run.py --print <key>``.
 
-``strata.ini`` in the project root holds one section per model profile. Every key of the
-active section becomes an argument for ``setup.py``, exactly as
-``pixi run strata-start QFN -- --<key> <value>`` would pass it. A profile is named by its
-section or by one of its ``aliases``, case-insensitively; ``STRATA_PROFILE`` selects it, and
-with no selection the first section wins. Precedence, highest first: the command line, the
-``STRATA_*`` environment, the profile's section in ``strata.ini``. The file is required --
-the settings live there and not in this code, so there is nothing here to keep in step with
-it.
-
-The scripts that import this live in the same directory and are invoked as
-``python scripts/strata/<name>.py``, so ``sys.path[0]`` is ``scripts/strata/`` and a plain
-``import common`` resolves.  (The lifecycle scripts are bash; this module carries the
-Python code they share.)
+``strata.ini`` in the project root holds one section per model profile, and every key of the
+active section becomes an argument for ``setup.py``. A profile is named by its section or by
+one of its ``aliases``, case-insensitively; ``STRATA_PROFILE`` selects it, and with no
+selection the first section wins. Precedence, highest first: the command line, the
+``STRATA_*`` environment, the profile's section.
 """
 
 from __future__ import annotations
@@ -35,17 +25,17 @@ Pair = tuple[str, str | None]
 
 INI_NAME = "strata.ini"
 INI_SECTION = (
-    "strata"  # the old single-profile section, still read when nothing else is selected
+    "strata"  # the single-profile section, still read when nothing else is selected
 )
 PROFILE_ENV = "STRATA_PROFILE"
 #: a profile's description, not a setup.py flag
 PROFILE_META_KEYS = frozenset({"aliases"})
-#: what this wrapper records next to the model's data: the part of the command line
-#: setup.py only reads when it prepares a model (see ``prepare_signature``)
+#: what this wrapper records per model: the part of the command line setup.py reads only
+#: when it prepares a model (see ``prepare_signature``)
 PREPARED_NAME = "strata-prepared.json"
 
 #: setup.py's switches that take no value (its ``store_true`` arguments).  In strata.ini
-#: such a key is a flag on its own (`no-browser =`), and `no-browser = off` drops it.
+#: such a key is a flag on its own, and `no-browser = off` drops it.
 VALUELESS_FLAGS = frozenset(
     {
         "--browser",
@@ -63,14 +53,13 @@ VALUELESS_FLAGS = frozenset(
 #: a value that means "not this flag at all", for a key of ``VALUELESS_FLAGS``
 OFF_VALUES = frozenset({"false", "off", "no", "none", "0"})
 
-#: this wrapper's own switches: they decide what ``run.py`` does, and setup.py has no
-#: flag of that name, so they are never forwarded
+#: this wrapper's own switches: setup.py has no flag of that name, so they are never
+#: forwarded
 WRAPPER_FLAGS = frozenset({"--keep-mtp-inputs"})
 
-#: setup.py's switches that mean "install or reconfigure, then stop" instead of "start what
-#: is already installed".  They are one-shot commands, so they belong on a command line and not
-#: in strata.ini, where they would re-run on every start (--inspect prints and exits,
-#: --rollback-engine swaps the engine)
+#: setup.py's switches that mean "install or reconfigure, then stop".  They are one-shot
+#: commands, so they belong on a command line and not in strata.ini, where they would
+#: re-run on every start
 COMMAND_FLAGS = frozenset(
     {
         "--setup",
@@ -84,8 +73,8 @@ COMMAND_FLAGS = frozenset(
 )
 
 #: setup.py's start path reads these from the command line and applies them to an installed
-#: model.  Every other flag of its is read only when the model is prepared -- which is why
-#: changing one in strata.ini makes this wrapper re-prepare (``prepare_signature``).
+#: model.  Every other flag of its is read only when the model is prepared, so changing one
+#: in strata.ini makes this wrapper re-prepare (``prepare_signature``).
 START_FLAGS = frozenset(
     {
         "--data-dir",
@@ -105,11 +94,10 @@ START_FLAGS = frozenset(
 )
 
 #: setup.py's switches that send it down its setup path: they may name the model on a
-#: command line, but a start must not carry them (the model is already chosen by then)
+#: command line, but a start must not carry them
 INSTALL_FLAGS = frozenset({"--setup", "--family", "--model"})
 
-#: the environment variables that stand for a strata.ini key.  Everything setup.py accepts
-#: that is not one of these has only the file.
+#: the environment variables that stand for a strata.ini key
 ENV_FLAGS = {
     "STRATA_FAMILY": "--family",
     "STRATA_MODEL": "--model",
@@ -121,16 +109,12 @@ ENV_FLAGS = {
     "STRATA_KEEP_MTP_INPUTS": "--keep-mtp-inputs",
 }
 
-#: this wrapper sets --gguf-dir itself: the folder of symlinks into the shared Hub cache is
-#: the whole point of running Strata through it
+#: this wrapper sets --gguf-dir itself: the folder of symlinks into the shared Hub cache
 GGUF_DIR_FLAG = "--gguf-dir"
 
 
-# ---------------------------------------------------------------------------
-#  strata.ini
-# ---------------------------------------------------------------------------
 def repo_root() -> Path:
-    """The project root: this module lives two levels down, in `scripts/strata/`."""
+    """The project root: two levels up from `scripts/strata/`."""
     return Path(__file__).resolve().parents[2]
 
 
@@ -180,8 +164,8 @@ def profiles(path: Path | None = None) -> list[tuple[str, list[str]]]:
 
 
 def select_profile(name: str | None, path: Path | None = None) -> str:
-    """The section a profile name or alias picks, ignoring case. With no name, the old
-    [strata] section still wins; otherwise it is the first section written in the file."""
+    """The section a profile name or alias picks, ignoring case. With no name, the [strata]
+    section still wins; otherwise it is the first section written in the file."""
     parser = _ini_parser(path or ini_path())
     found = profiles(path or ini_path())
     if not found:
@@ -211,7 +195,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
     """One profile of strata.ini as `(flag, value)` pairs, in the order it was written.
 
     `key = value`; a key with no value is a valueless flag, and a value of `off`/`no`/
-    `false` drops one.  Inline comments need the whitespace before them, so a value that
+    `false` drops one.  An inline comment needs the whitespace before it, so a value that
     contains a `#` (an api key) keeps it.
     """
     path = path or ini_path()
@@ -250,7 +234,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
 
 def env_args() -> list[Pair]:
     """The STRATA_* variables, as arguments: they override strata.ini and lose to the
-    command line.  A variable that is unset, or set empty, says nothing."""
+    command line."""
     out: list[Pair] = []
     for name, flag in ENV_FLAGS.items():
         value = os.environ.get(name)
@@ -268,8 +252,7 @@ def env_args() -> list[Pair]:
 def parse_args(argv: Sequence[str]) -> list[Pair]:
     """An argument list as `(flag, value)` pairs.  `--flag value` and `--flag=value` both
     read as one flag with a value; a flag followed by another flag (or the end) is one
-    without a value.  A token is a flag iff it starts with `--`: setup.py takes no
-    single-dash flag and no positional argument."""
+    without a value.  A token is a flag iff it starts with `--`."""
     pairs: list[Pair] = []
     i = 0
     while i < len(argv):
@@ -292,8 +275,7 @@ def parse_args(argv: Sequence[str]) -> list[Pair]:
 
 def dedupe(pairs: Sequence[Pair]) -> list[Pair]:
     """One entry per flag: the position of its first appearance, the value of its last.
-    That is what setup.py's argparse does with a repeated flag, so the last source written
-    into the list is the one that wins."""
+    That is what setup.py's argparse does with a repeated flag."""
     order: list[str] = []
     values: dict[str, str | None] = {}
     for flag, value in pairs:
@@ -305,8 +287,7 @@ def dedupe(pairs: Sequence[Pair]) -> list[Pair]:
 
 def strata_args(cli: Sequence[str] = (), profile: str | None = None) -> list[Pair]:
     """The command line Strata gets: the selected profile, then the STRATA_* overrides,
-    then the caller's own arguments -- so a command line beats the file and the file beats
-    the environment."""
+    then the caller's own arguments."""
     return dedupe(
         read_ini(profile=profile or selected_profile()) + env_args() + parse_args(cli)
     )
@@ -336,17 +317,12 @@ def without(pairs: Sequence[Pair], flags: frozenset[str] | set[str]) -> list[Pai
     return [pair for pair in pairs if pair[0] not in flags]
 
 
-# ---------------------------------------------------------------------------
-#  what setup.py only reads when it prepares a model
-# ---------------------------------------------------------------------------
 def prepare_signature(pairs: Sequence[Pair]) -> list[list[str]]:
     """The part of the command line setup.py reads only when it prepares a model.
 
-    setup.py's start path hands its `cfg["args"]` to the engine verbatim, so a `--kv` or a
-    `--parallel` that only ever appears on a start changes nothing: the run config already
-    says what the engine runs with.  Recording this next to the data makes a change in
-    strata.ini visible, and scripts/strata/run.py re-prepares when it moves.  (The wrapper
-    can apply `context` and the drafter without that: see `pin_context` / `pin_drafting`.)
+    Recorded next to the data, so a change in strata.ini makes scripts/strata/run.py
+    re-prepare.  `context` and the drafter are exempt: the wrapper applies those to the run
+    config itself (`pin_context` / `pin_drafting`).
     """
     skip = START_FLAGS | WRAPPER_FLAGS | COMMAND_FLAGS | INSTALL_FLAGS
     return sorted(
@@ -369,14 +345,12 @@ def signature_diff(old: Sequence[Sequence[str]], new: Sequence[Sequence[str]]) -
 
 
 def prepared_path(data: Path, tag: str) -> Path:
-    """One model's preparation record. Several models share a data dir, so the record is
-    per model: the single `strata-prepared.json` of the first profile is only a fallback."""
+    """One model's preparation record; the single `strata-prepared.json` is a fallback."""
     return data / "prepared" / f"{tag}.json"
 
 
 def prepared_args(data: Path, tag: str) -> list[list[str]] | None:
-    """What this wrapper last prepared this model with, or None when nothing records it
-    (a model prepared before per-model records existed, or a data folder moved in)."""
+    """What this wrapper last prepared this model with, or None when nothing records it."""
     for path in (prepared_path(data, tag), data / PREPARED_NAME):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -399,13 +373,9 @@ def record_prepared(data: Path, tag: str, signature: Sequence[Sequence[str]]) ->
     os.replace(tmp, path)
 
 
-# ---------------------------------------------------------------------------
-#  the installed app tree and its run configs
-# ---------------------------------------------------------------------------
 def app_dirs() -> list[Path]:
     """Every installed Strata app tree this machine could be talking to: $STRATA_ROOT, the
-    strata env itself, a sibling env of it (the layout of an `agents` env, which ships no
-    strata package of its own), or this repo's own .pixi/envs/strata."""
+    strata env itself, a sibling env of it, or this repo's own .pixi/envs/strata."""
     prefix = os.environ.get("CONDA_PREFIX")
     root = os.environ.get("STRATA_ROOT")
     candidates = [
@@ -437,8 +407,8 @@ def app_dir() -> Path:
 
 
 def read_config(path: Path) -> dict | None:
-    """A run config as setup.py writes it, or None when it is not one.  The filter is
-    setup.py's own `model_config()`: only a file that describes a model counts."""
+    """A run config as setup.py writes it, or None when it is not one (setup.py's own
+    `model_config()` filter: only a file that describes a model counts)."""
     try:
         cfg = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -448,8 +418,7 @@ def read_config(path: Path) -> dict | None:
 
 def model_configs(root: Path) -> list[Path]:
     """The run configs of one app tree, newest first -- setup.py's `installed_configs()`
-    order, which is also the one its start path serves when several models are installed.
-    0.2.16 writes them in terminal/, older trees at the app root."""
+    order, which is the one its start path serves.  0.2.16 writes them in terminal/."""
     folder = root / "terminal" if (root / "terminal").is_dir() else root
     return sorted(
         (path for path in folder.glob("strata-*.json") if read_config(path)),
@@ -461,9 +430,8 @@ def model_configs(root: Path) -> list[Path]:
 def family_table(setup: ModuleType) -> dict:
     """Every family setup.py can prepare, as one `{name: entry}` table.
 
-    The pack families share one engine; `OWN_PATH_FAMILIES` (Qwen3.6), `HY4_FAMILIES`,
-    `INKLING_FAMILIES`, `LING32_FAMILIES` and `QWEN4_FAMILIES` bring their own files and
-    engines. `PREVIEW_FAMILIES` is upstream's older name for the first of those.
+    The pack families share one engine; the others bring their own files and engines.
+    `PREVIEW_FAMILIES` is upstream's older name for `OWN_PATH_FAMILIES`.
     """
     return {
         **setup.FAMILIES,
@@ -555,10 +523,9 @@ def resolve_context(pairs: Sequence[Pair]) -> str | None:
 def resolve_model_name(pairs: Sequence[Pair]) -> str | None:
     """The id pi should use for this profile's model.
 
-    The installed run config wins. Before the profile has been prepared there is no config,
-    so derive the same ``<family name>-<model>`` id setup.py writes from strata.ini and the
-    family tables. That lets inject-model.sh list every profile, not just the ones
-    that happen to be installed.
+    The installed run config wins; before the profile has been prepared, the same
+    ``<family name>-<model>`` id is derived from the family tables, so inject-model.sh can
+    list every profile.
     """
     config = active_config(pairs)
     cfg = read_config(config) if config else None
@@ -585,8 +552,7 @@ def resolve_model_name(pairs: Sequence[Pair]) -> str | None:
 
 def write_config(config: Path, cfg: dict) -> None:
     """A run config back to disk the way setup.py writes it (``json.dumps(cfg, indent=1)``,
-    whole file, moved over the old one), so a later setup run sees the same bytes it would
-    have written."""
+    whole file, moved over the old one)."""
     tmp = config.with_name(config.name + ".tmp")
     tmp.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
     os.replace(tmp, config)
@@ -596,7 +562,7 @@ def config_flag(config: Path, flag: str) -> str | None:
     """`--flag`'s value in a run config's engine arguments, or None when it is not there.
 
     setup.py's start path hands `cfg["args"]` to the engine verbatim, so that list is what
-    the engine will really run with -- whatever a command line said at some earlier start.
+    the engine will really run with.
     """
     cfg = read_config(config)
     args = cfg.get("args", []) if cfg else []
@@ -616,11 +582,9 @@ PRINT_RESOLVERS = {
 def pin_context(config: Path, ctx: str, flag: str = "--max-context") -> bool:
     """Rewrite a run config's context flag; True when it had to change.
 
-    setup.py's start path takes the engine's arguments from the config verbatim and ignores
-    ``--context``, so the context strata.ini asks for is applied to the file itself.  Written
-    the way setup.py writes it (``json.dumps(cfg, indent=1)``, whole-file, moved over the old
-    one) so a later setup run sees the same bytes it would have written.  Ling-3.2-Air's
-    engine calls the flag ``--ctx``; every other family uses ``--max-context``.
+    setup.py's start path ignores ``--context``, so the context strata.ini asks for is
+    applied to the file itself.  Ling-3.2-Air's engine calls the flag ``--ctx``; every other
+    family uses ``--max-context``.
     """
     cfg = read_config(config)
     if cfg is None:
@@ -669,8 +633,8 @@ def _replace_engine_arg(config: Path, flag: str, value: str) -> bool:
 def pin_kv(config: Path, kv: str) -> bool:
     """Rewrite ``--kv`` in a run config; True when it had to change.
 
-    Inkling's engine takes ``--kv auto|fp16|fp8|k8v8|k8v4``; its setup path never writes the
-    flag, so the wrapper owns it just as it owns ``--max-context`` for every model.
+    Inkling's engine takes ``--kv auto|fp16|fp8|k8v8|k8v4`` and its setup path never writes
+    the flag, so the wrapper owns it as it owns ``--max-context``.
     """
     return _replace_engine_arg(config, "--kv", kv)
 
@@ -678,9 +642,9 @@ def pin_kv(config: Path, kv: str) -> bool:
 def pin_kv_offload(config: Path, mode: str) -> bool:
     """Rewrite ``--kv-offload`` in an Inkling run config; True when it had to change.
 
-    Like ``--kv``, the flag belongs to the engine and setup.py does not accept it.
-    ``on`` maps all global KV to host RAM, which is the only way a full 128K context fits
-    this 24 GiB card: the automatic growth path runs out of VRAM at ~90K tokens.
+    Like ``--kv``, the flag belongs to the engine and setup.py does not accept it.  ``on``
+    maps all global KV to host RAM, which is what a full 128K context needs on a 24 GiB
+    card.
     """
     return _replace_engine_arg(config, "--kv-offload", mode)
 
@@ -689,17 +653,13 @@ def pin_drafting(config: Path, choice: str) -> bool:
     """Rewrite a run config's ``drafting`` key; True when it had to change.
 
     ``drafting`` is serve/server.py's own key (``auto`` | ``mtp`` | ``dflash2`` |
-    ``dspark`` | ``off``);
-    setup.py never writes it -- its ``--drafter`` only decides whether the MTP layer is
-    fetched -- so a config setup.py prepared runs ``auto``, which is DFlash2 while the start
-    serves one request and the MTP as soon as ``parallel`` gives it more than one slot
-    (``blocked_by``: Auto never names DFlash2, and only a named choice keeps it beside the
-    slots).  A ``drafter = dflash2`` in strata.ini therefore has to be written down, or the
-    second request slot silently swaps the drafter for the MTP.
+    ``dspark`` | ``off``), and setup.py never writes it: its ``--drafter`` only decides
+    whether the MTP layer is fetched.  A config without the key runs ``auto``, which is
+    DFlash2 for one request and the MTP from the second slot on, so a ``drafter = dflash2``
+    in strata.ini has to be written down.
 
-    Written the way setup.py writes the file (``write_config``), and only when a drafter was
-    asked for at all, so the config the app or ``strata launch --drafting`` shaped stays as
-    it is when strata.ini has nothing to say about it.
+    Only written when a drafter was asked for, so a config the app or ``strata launch
+    --drafting`` shaped stays as it is when strata.ini has nothing to say about it.
     """
     cfg = read_config(config)
     if cfg is None:
@@ -711,9 +671,6 @@ def pin_drafting(config: Path, choice: str) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-#  setup.py as a module
-# ---------------------------------------------------------------------------
 def setup_file(root: Path) -> Path:
     """This app tree's setup.py, at its root or one level down in terminal/ (0.2.16)."""
     nested = root / "terminal" / "setup.py"
@@ -734,8 +691,8 @@ def load_setup(root: Path) -> ModuleType:
 
 
 def run_setup(setup: ModuleType, argv: list[str]) -> int:
-    """One setup.py invocation, in this process (so any replacement this wrapper installed
-    into the module is still in place)."""
+    """One setup.py invocation, in this process, so the replacements this wrapper installed
+    into the module are still in place."""
     sys.argv = [str(setup.ROOT / "setup.py"), *argv]
     try:
         return int(setup.main() or 0)
@@ -746,9 +703,8 @@ def run_setup(setup: ModuleType, argv: list[str]) -> int:
 def setup_flags(setup: ModuleType) -> list[str]:
     """Every flag setup.py's own argparse knows, read off the parser its ``main()`` builds.
 
-    setup.py builds that parser inside ``main()`` and there is no other way to see it, so
-    ``parse_args`` is intercepted for one call: it records the parser and stops there. This
-    is what keeps a flag list (help.py's, or the prepare-only one below) from drifting
+    That parser exists only inside ``main()``, so ``parse_args`` is intercepted for one
+    call.  This keeps a flag list (help.py's, or the prepare-only one below) from drifting
     from the version of Strata this project packages.
     """
     import argparse
@@ -784,7 +740,7 @@ def setup_flags(setup: ModuleType) -> list[str]:
 def prepare_flags(setup: ModuleType) -> list[str]:
     """The flags setup.py reads only when it prepares a model: everything it accepts that is
     neither one of its start-path flags nor a one-shot command.  Changing one of these in
-    strata.ini is what makes scripts/strata/run.py re-prepare (``prepare_signature``)."""
+    strata.ini re-prepares (``prepare_signature``)."""
     return sorted(
         set(setup_flags(setup)) - START_FLAGS - COMMAND_FLAGS - {GGUF_DIR_FLAG}
     )

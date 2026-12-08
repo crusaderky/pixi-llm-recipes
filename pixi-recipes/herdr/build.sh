@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install herdr pre-built binary into the conda prefix (Linux only; Windows is
-# handled by build.bat).
-#
-# VERSION_STABLE, SHA256_STABLE_X86_64, and SHA256_STABLE_AARCH64 are set by
-# recipe.yaml (build.script.env).
+# Installs the pre-built herdr binary (Linux; Windows is build.bat).
+# VERSION_STABLE and the SHA256_* values come from recipe.yaml.
 
 ARCH="$(uname -m)"
 case "$ARCH" in

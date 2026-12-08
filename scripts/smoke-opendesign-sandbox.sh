@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Smoke-test the sandboxed OpenDesign launcher: the whole daemon inside one
-# bubblewrap namespace, serving the static UI to this (host) network, with the
-# workspace and the shared ~/.od state root as its only persistent write targets.
-# Run on a host with the AppArmor profile installed (`pixi r install-apparmor`),
-# as:
+# Smoke-test the sandboxed OpenDesign launcher and its mount contract. Needs the
+# AppArmor profile (`pixi r install-apparmor`). Run as:
 #   pixi run -e design bash scripts/smoke-opendesign-sandbox.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,8 +24,8 @@ WS="${TMP}/workspace"
 mkdir -p "$WS"
 
 pid=""
-# Never block on a launcher that ignores the signal: TERM, a bounded grace
-# period, then KILL. bwrap's --die-with-parent takes the daemon with it.
+# TERM, a bounded grace period, then KILL; bwrap's --die-with-parent takes the
+# daemon with it.
 stop_launcher() {
     [ -n "${pid}" ] || return 0
     kill -TERM "${pid}" 2>/dev/null || true
@@ -54,13 +51,12 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Start the sandboxed daemon. --no-git keeps this host's GitHub credentials
-# out of the namespace entirely, so the mount assertions below are deterministic
-# whatever the CI runner has configured.
+# out of the namespace, so the mount assertions hold whatever the runner has.
 bash "$LAUNCHER" "$WS" --no-git --port "$PORT" >"${TMP}/launcher.log" 2>&1 &
 pid=$!
 
-# Fail fast and loudly if the namespace or the daemon cannot start, instead of
-# letting the health poll time out with only a truncated log to show for it.
+# Fail with the log if the namespace or the daemon cannot start, rather than let
+# the health poll time out.
 for _ in $(seq 1 240); do
     [ -n "$(ss -ltnH "( sport = :${PORT} )")" ] && break
     if ! kill -0 "${pid}" 2>/dev/null; then
@@ -106,10 +102,9 @@ const skills = await (await get("/api/skills")).json();
 const entries = skills.skills;
 if (!Array.isArray(entries) || entries.length === 0) throw new Error("/api/skills: empty skills");
 
-// Pi detection runs `pi --list-models` inside the namespace through PI_BIN, so
-// this is the end-to-end proof that the packaged Pi starts with the bound
-// PI_CODING_AGENT_DIR and the packaged extension set, with no host ~/.local/bin
-// wrapper anywhere on PATH.
+// Pi detection runs `pi --list-models` inside the namespace through PI_BIN: the
+// packaged Pi starting with the bound PI_CODING_AGENT_DIR and extension set,
+// with no host ~/.local/bin wrapper on PATH.
 const agents = await (await get("/api/agents")).json();
 const pi = (agents.agents ?? []).find((agent) => agent.id === "pi");
 if (!pi) throw new Error("/api/agents: no pi entry");
@@ -120,14 +115,11 @@ console.log(
 );
 JS
 
-# 2. OpenDesign's state is the shared ~/.od root, not the workspace: the daemon's
-# SQLite database, project folders and agent/XDG tree land there on the host, and
-# the launcher binds it read-write so every workspace sees the same projects.
+# 2. OpenDesign's state is the shared ~/.od root, not the workspace.
 for path in "$HOME/.od/app.sqlite" "$HOME/.od/config" "$HOME/.od/agent-home"; do
     [ -e "$path" ] || { echo "expected OpenDesign state is missing: $path" >&2; exit 1; }
 done
-# The workspace stays the agent's working directory: a launcher that wrote state
-# back into it would defeat the point of one shared root (and litter the checkout).
+# The workspace stays the agent's working directory and takes no state.
 if [ -e "$WS/.od" ]; then
     echo "the launcher still wrote per-workspace state to $WS/.od" >&2
     exit 1
@@ -154,8 +146,8 @@ mounts="/proc/${daemon_pid}/mountinfo"
 [ -r "$mounts" ] || { echo "cannot read ${mounts}" >&2; exit 1; }
 
 # mountinfo fields: id parent major:minor root mount-point options [optional...]
-# - fstype source super-options. Optional fields shift the separator, so both
-# helpers scan for it instead of assuming a column.
+# - fstype source super-options. Optional fields shift the separator, so the
+# fstype helper scans for it instead of assuming a column.
 fail() { echo "sandbox assertion failed: $*" >&2; exit 1; }
 mount_field() { # $1 = mount point, $2 = "options" | "fstype"
     awk -v mp="$1" -v want="$2" '
@@ -182,21 +174,18 @@ case ",$(mount_field "$GUARDS" options)," in
     *,ro,*) ;;
     *) fail "Git guards ${GUARDS} are not mounted read-only" ;;
 esac
-# The packaged Pi tree is the one writable path inside the prefix: Pi writes
-# ~/.pi/agent/npm and models-store.json there on every model probe.
+# The packaged Pi tree is the one writable path inside the prefix.
 case ",$(mount_field "$HOME/.pi" options)," in
     *,rw,*) ;;
     *) fail "the packaged Pi tree $HOME/.pi is not mounted read-write" ;;
 esac
-# OpenDesign's shared state root is a host directory too — and beating the
-# --tmpfs /home is the whole point of binding it.
+# The shared state root beats the --tmpfs /home.
 case ",$(mount_field "$HOME/.od" options)," in
     *,rw,*) ;;
     *) fail "the OpenDesign state root $HOME/.od is not mounted read-write" ;;
 esac
-# Nothing from the host's $HOME is exposed except the OpenDesign state root, the
-# Pi config exceptions and (default mode only) the Git/GitHub config. --no-git
-# binds no credential at all.
+# Nothing from the host's $HOME is exposed except the state root and the Pi
+# config exceptions; --no-git binds no credential at all.
 if [ -e "/proc/${daemon_pid}/root$HOME/.config/gh" ]; then
     fail "--no-git still exposes $HOME/.config/gh"
 fi
@@ -214,10 +203,8 @@ if grep -q '^OD_SANDBOX_MODE=' "${TMP}/daemon.env"; then
     fail "OD_SANDBOX_MODE must stay unset (bubblewrap is the isolation)"
 fi
 
-# 5. Shutdown. Ctrl-C in a terminal reaches the whole foreground group, so the
-# daemon gets the SIGINT itself and shuts its children down; here the daemon pid
-# is signalled directly (same handler) and the launcher must then exit on its
-# own — bwrap's --die-with-parent is what guarantees no orphan survives it.
+# 5. Shutdown. The daemon pid is signalled directly; the launcher must then exit
+# on its own, which bwrap's --die-with-parent guarantees.
 kill -INT "$daemon_pid"
 for _ in $(seq 1 120); do
     [ -z "$(ss -ltnH "( sport = :${PORT} )")" ] && break

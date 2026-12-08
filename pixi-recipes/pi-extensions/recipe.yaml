@@ -8,11 +8,10 @@ source:
 build:
   number: 0
   script:
-    # Extension-less: resolves to build.sh on Linux and build.bat on Windows
+    # Extension-less: build.sh on Linux, build.bat on Windows.
     file: build
     env:
-      # Single source of truth for the plugin pins, consumed by both
-      # build.sh and build.bat (space-separated full `pi install` sources).
+      # Space-separated full `pi install` sources, consumed by both build scripts.
       PLUGINS: >-
         npm:pi-btw@0.9.0
         npm:pi-caveman@1.0.12

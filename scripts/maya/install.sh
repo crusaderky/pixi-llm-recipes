@@ -2,20 +2,17 @@
 set -o errexit
 set -o pipefail
 
-# Prepare everything one profile needs before it can start, without starting it: the model
-# files into the shared Hugging Face cache, symlinks to them under the environment's
-# opt/maya/models/<size>/, and -- beside them -- the pack Maya indexes and the run config it
-# writes. The engine itself is already in the package: nothing here compiles, and nothing is
-# pip-installed.
+# Prepare everything one profile needs without starting it: the model files into the shared
+# Hugging Face cache, symlinks to them under the environment's opt/maya/models/<size>/, and
+# beside them the pack Maya indexes and the run config it writes. The engine itself is already
+# in the package: nothing here compiles, and nothing is pip-installed.
 #
-# The first argument names one profile from maya.ini (a section or an alias); it prepares only
-# that model. Several profiles share this env, each with its own engine, run config and
-# preparation record, so installing another one leaves the earlier models alone.
+# The first argument names one profile from maya.ini (a section or an alias); several profiles
+# share this env, each with its own engine, run config and preparation record.
 #
 # This is also the command that applies a change to a setting maya.py only reads when it
-# prepares (`context`, `drafting`, `no-vision`, ...): `pixi run maya-start <profile>` runs the
-# same thing when the profile moved, and this makes it visible. `--` forwards anything else to
-# Maya's own setup, e.g. `pixi run maya-install Hy4 -- --repack`.
+# prepares (`context`, `drafting`, `no-vision`, ...). `--` forwards anything else to Maya's
+# own setup, e.g. `pixi run maya-install Hy4 -- --repack`.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$PWD/maya.log"

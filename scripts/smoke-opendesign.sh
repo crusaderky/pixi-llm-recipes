@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Smoke-test the installed Linux OpenDesign package without build tools,
-# ambient home configuration, or any runtime package manager. Run as:
-#   pixi run -e design bash scripts/smoke-opendesign.sh
+# Smoke-test the installed Linux OpenDesign package in an empty environment.
+# Run as: pixi run -e design bash scripts/smoke-opendesign.sh
 set -euo pipefail
 
 PREFIX="${CONDA_PREFIX:?run through pixi run -e design so CONDA_PREFIX is set}"

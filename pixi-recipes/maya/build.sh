@@ -1,22 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Project Maya publishes no Linux binary of anything: its app is Python, and each model
-# family has its own C++/CUDA engine (maya, maya-ds4, maya-mm3, maya-hy4, maya-ik2,
-# maya-ling, maya-qwen4moe) built against a specific llama.cpp commit.
+# Each model family has its own C++/CUDA engine. This package compiles the one it
+# deploys -- `maya-hy4` -- so the environment needs no nvcc, g++ or CMake at run
+# time, and scripts/maya/run.py can replace the engine step with a check of this
+# build.
 #
-# This package compiles the one engine it deploys -- `maya-hy4`, for Hy4-Flash -- so the
-# environment needs no nvcc, no g++ and no CMake at run time: a GPU host that runs models
-# should not carry a toolchain for them. scripts/maya/run.py then drives Maya's own setup
-# with the engine step replaced by a check of this package's build, and a start of an
-# installed run config compiles nothing at all.
-#
-# What is installed here:
-#   ${PREFIX}/opt/maya/                        Maya's app tree, verbatim (setup.py writes the
-#                                              run configs, data/ and the model packs inside it)
+# Installed layout:
+#   ${PREFIX}/opt/maya/                        Maya's app tree, verbatim (setup.py writes
+#                                              run configs, data/ and model packs inside it)
 #   ${PREFIX}/opt/maya/build/maya-hy4          the engine, compiled for CUDA_ARCHITECTURES
-#   ${PREFIX}/opt/maya/build/MAYA-BUILD.json   what it was built from: Maya's own stamp, which
-#                                              the wrapper checks against the tree's source hash
+#   ${PREFIX}/opt/maya/build/MAYA-BUILD.json   Maya's own stamp; the wrapper checks its
+#                                              src hash against the tree
 #   ${PREFIX}/opt/maya/third_party/llama.cpp   the llama.cpp commit setup.py pins
 #   ${PREFIX}/opt/maya/BUILD.json              version + that commit, for the wrapper
 
@@ -47,8 +42,8 @@ src = pathlib.Path(os.environ["MAYA_SRC"])
 llama = pathlib.Path(os.environ["LLAMA_SRC"])
 pinned = os.environ["LLAMA_COMMIT"]
 
-# setup.py's own pin, one `LLAMA_CPP_COMMIT = "..."` line. A bump of `version:` moves it;
-# this check is what keeps recipe.yaml from silently building engines against another tree.
+# setup.py's own pin; a bump of `version:` moves it, and this check keeps recipe.yaml
+# from building the engine against another tree.
 setup_py = (src / "setup.py").read_text(encoding="utf-8")
 found = re.search(r'^LLAMA_CPP_COMMIT\s*=\s*"([0-9a-f]{40})"', setup_py, re.MULTILINE)
 if found is None:
@@ -68,23 +63,23 @@ rm -rf "${APPDIR}"
 mkdir -p "${APPDIR}"
 cp -a "${MAYA_SRC}/." "${APPDIR}/"
 
-# Build trees of an earlier local compile, the vendored workspace's own sources and the
-# ~50 MB of test/example trees are not part of what the app runs.
+# Build trees of an earlier local compile, the workspace's own sources and the test
+# and example trees are not part of what the app runs.
 rm -rf "${APPDIR}/.git" "${APPDIR}/.github" "${APPDIR}/.venv" \
     "${APPDIR}/build" "${APPDIR}/build-vision" "${APPDIR}/build-cpu" "${APPDIR}/build-hip" \
     "${APPDIR}/build-cuda" "${APPDIR}/.bench-builds"
 find "${APPDIR}" -name '*.pyc' -delete
 find "${APPDIR}" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
-# The llama.cpp the engines build against: setup.py hands -DMAYA_GGML_DIR this folder, and
-# a first start with no --llama-dir would download and unzip the same commit instead.
+# The llama.cpp the engines build against: setup.py hands -DMAYA_GGML_DIR this folder
+# instead of downloading the same commit.
 mkdir -p "${APPDIR}/third_party"
 cp -a "${LLAMA_SRC}" "${APPDIR}/third_party/llama.cpp"
 rm -rf "${APPDIR}/third_party/llama.cpp/.git" \
     "${APPDIR}/third_party/llama.cpp/tests" \
     "${APPDIR}/third_party/llama.cpp/examples" \
     "${APPDIR}/third_party/llama.cpp/docs" \
-    "${APPDIR}/third_party/llama.cpp/models" # 55 MB of vocab GGUFs the tests use
+    "${APPDIR}/third_party/llama.cpp/models" # 55 MB of vocab GGUFs
 
 python - "${APPDIR}" "${LLAMA_COMMIT}" <<'PYEOF'
 import json
@@ -102,12 +97,9 @@ meta = {
 print(f"  app tree: {app} ({meta})", flush=True)
 PYEOF
 
-# ---------------------------------------------------------------------------------------
-# the engine
-# ---------------------------------------------------------------------------------------
-# Maya's own CMake invocation (maya.py's compile_engine), minus the parts that only make
-# sense on the machine that runs the engine: the architecture list comes from the recipe
-# (cards are not known here), and the toolkit is this build prefix's.
+# Maya's own CMake invocation (maya.py's compile_engine), minus what only makes sense
+# on the machine that runs the engine: the architecture list comes from the recipe and
+# the toolkit is this build prefix's.
 export MAYA_CUDA_ARCHITECTURES="${MAYA_CUDA_ARCHITECTURES:-86}"
 export APPDIR
 
@@ -180,11 +172,10 @@ strip = shutil.which("strip")
 if strip:
     subprocess.run([strip, str(exe)], check=False)
 
-# The stamp Maya reads at a start and when preparing (build/MAYA-BUILD.json): its own
-# compile_engine writes the same shape. `src` is source_hash over ENGINE_SOURCES, so a tree
-# that does not match this binary is refused instead of silently used. `lib_dirs` is the
-# CUDA runtime the engine links, which the server prepends to LD_LIBRARY_PATH; rattler-build
-# rewrites the build prefix in this file to the install prefix.
+# build/MAYA-BUILD.json has the shape Maya's own compile_engine writes. `src` is
+# source_hash over ENGINE_SOURCES, so a tree that does not match this binary is
+# refused. `lib_dirs` is the CUDA runtime the engine links, which the server prepends
+# to LD_LIBRARY_PATH; rattler-build rewrites the build prefix in this file.
 lib_dirs = [
     str(p)
     for p in (
@@ -207,9 +198,8 @@ meta = {
 }
 (build / "MAYA-BUILD.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
 
-# Without a compiler in the environment the object files are dead weight (~170 MB): ship the
-# binary and the stamp. `refresh_engine` only wants to rebuild when the source moved, and that
-# is a reinstalled package here.
+# Without a compiler in the environment the object files are dead weight: ship the
+# binary and the stamp.
 for name in (
     "CMakeCache.txt",
     "CMakeFiles",

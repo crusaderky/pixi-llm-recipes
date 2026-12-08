@@ -1,25 +1,19 @@
 """OpenRouter model page -> per-provider CSV + interactive HTML report.
 
-Parses one model page (e.g. https://openrouter.ai/z-ai/glm-5.3) by going through
-OpenRouter's own frontend APIs instead of scraping HTML. The official public API
-(https://openrouter.ai/api/v1/models/<author>/<slug>/endpoints) carries pricing,
-uptime and - when authenticated with an API key - p50 latency/throughput, but no
-benchmark scores, error rates, cache hit rates or data policies. The frontend
-stats API used by openrouter.ai itself (same endpoints the model page calls) has
-everything, unauthenticated, keyed by endpoint id:
+Goes through OpenRouter's own frontend APIs instead of scraping HTML: the
+official public API carries pricing, uptime and - with an API key - p50
+latency/throughput, but no benchmark scores, error rates, cache hit rates or
+data policies. The frontend stats API the model page itself calls has
+everything, unauthenticated:
 
     GET /api/frontend/v1/stats/endpoint?permaslug=P&variant=V
         one entry per provider endpoint: id, provider name/display/slug,
         quantization, per-endpoint data_policy (training / retainsPrompts),
         pricing (effective per-token rates + discount), pricing_json (the
-        original *listed* prices, undiscounted) and 30-min p50 latency (ms) and
-        throughput (tok/s) stats.
+        original *listed* prices, undiscounted), 30-min p50 latency (ms) and
+        throughput (tok/s).
     GET /api/frontend/v1/stats/benchmark-scores?permaslug=P
-        per-endpoint AutoExacto scores (0-1), one entry per benchmark type. The
-        type names drift (gpqa_diamond -> gpqa_diamond_unsat, tau_bench_verified_*
-        was replaced by toolcall_schema_fuzz, and vgi_bench appeared): every
-        family the model actually has becomes its own CSV/table column, so a
-        rename or a new benchmark adds a column instead of emptying the plot.
+        per-endpoint AutoExacto scores (0-1), one entry per benchmark type.
     GET /api/frontend/v1/stats/tool-call-error-rate?permaslug=P&timeRange=R
     GET /api/frontend/v1/stats/structured-output-error-rate?permaslug=P&timeRange=R
         daily percentage series per endpoint; averaged into one number.
@@ -29,8 +23,8 @@ everything, unauthenticated, keyed by endpoint id:
         daily uptime (%) for the last 3 days per endpoint.
 
 The page URL only carries the model slug ("z-ai/glm-5.3"); the stats API needs
-the dated "permaslug" ("z-ai/glm-5.3-20260816"), which is extracted from the
-model page HTML (regex, no DOM parsing).
+the dated "permaslug" ("z-ai/glm-5.3-20260816"), extracted from the model page
+HTML (regex, no DOM parsing).
 
 Privacy column (per endpoint data policy):
     private             zero retention (ZDR) and no training
@@ -38,11 +32,10 @@ Privacy column (per endpoint data policy):
     trains on your data provider may train on the traffic
 
 Effective price ($/M) blends the effective input and output prices at 99%/1%
-(agentic token split; see AGENTIC_INPUT_SHARE for the consensus sources).
-Effective input/output are the observed weighted prices from OpenRouter's
-"Effective pricing" figure (provider discounts plus realized cache-hit mix),
-falling back to the endpoint's post-discount token price when an endpoint has
-no observed traffic.
+(agentic token split; see AGENTIC_INPUT_SHARE for the sources). Effective
+input/output are the observed weighted prices from OpenRouter's "Effective
+pricing" figure (provider discounts plus realized cache-hit mix), falling back
+to the endpoint's post-discount token price when it has no observed traffic.
 
 Outputs (default dir ./openrouter-reports, override with -o):
     <author>__<model>.csv    one row per provider endpoint
@@ -55,7 +48,7 @@ Usage:
 
 Every failure names the exact URL that failed. A model ref that 404s on the page
 also gets the closest ids from OpenRouter's public model list ("tencent-hy4-flash"
--> "did you mean: tencent/hy4-flash?"), so a typo is not mistaken for downtime.
+-> "did you mean: tencent/hy4-flash?").
 """
 
 from __future__ import annotations
@@ -80,8 +73,8 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) openrouter-model-report/1.0"
 DEFAULT_OUTPUT_DIR = Path("openrouter-reports")
 
 # CSV columns. `provider` disambiguates multiple endpoints of the same provider
-# only through the quantization column; the endpoint tag itself stays an HTML-only
-# field (hover) and drives the models.json provider slugs.
+# only through the quantization column; the endpoint tag stays an HTML-only field
+# (hover) and drives the models.json provider slugs.
 CSV_COLUMNS = [
     "provider",
     "privacy",
@@ -121,19 +114,10 @@ CSV_KEYS = [
 assert len(CSV_KEYS) == len(CSV_COLUMNS)
 
 # Blended price split for agentic workflows: 99% input / 1% output tokens.
-# Consensus sources:
-#   - Artificial Analysis Intelligence Index cost per task (segmented by token
-#     type: input, cache hit, cache write, reasoning, answer): the input-side
-#     share hovers around 99% (artificialanalysis.ai/evaluations/
-#     artificial-analysis-intelligence-index).
-#   - Community token audits (r/ClaudeAI 100M-token Claude Code log): 99.4%
-#     of tokens were input.
-#   - Vantage agentic-coding session analysis (vantage.sh): typical 50-turn
-#     session is ~25:1 input:output (96% input) - the conservative outlier.
-#   - Artificial Analysis' generic blended-price definition (7:2:1
-#     cache-hit:input:output = 90% input-side, artificialanalysis.ai/methodology)
-#     is a conservative lower bound, not agentic-specific.
-# The measured agentic consensus is therefore ~99% input / 1% output.
+# Sources: Artificial Analysis Intelligence Index cost per task, segmented by
+# token type, is ~99% input-side (artificialanalysis.ai); a 100M-token Claude
+# Code audit measured 99.4% input (r/ClaudeAI). Lower bounds: vantage.sh's
+# ~25:1 session (96% input) and AA's generic 7:2:1 blended price (90%).
 AGENTIC_INPUT_SHARE = 0.99
 AGENTIC_OUTPUT_SHARE = 0.01
 
@@ -143,13 +127,12 @@ EXTRA_COLUMNS = [
     "context",
 ]
 
-# AutoExacto benchmarks (the model page's "AutoExacto benchmarks" card). Maps a
-# benchmark_type family to the name the card uses. Types are matched exactly
-# first, then by the longest key that prefixes them, so tau_bench_verified_airline
-# and tau_bench_verified_retail collapse into one TAU-Bench column (averaged)
-# and tau2_bench_airline into Tau2-Bench. An unknown family still gets a column,
-# under a prettified name: these names have already churned twice, and a third
-# rename must add a column rather than silently empty the benchmark plot again.
+# AutoExacto benchmark_type family -> the name the model page's card uses.
+# Types are matched exactly first, then by the longest key that prefixes them,
+# so tau_bench_verified_airline and tau_bench_verified_retail collapse into one
+# TAU-Bench column (averaged). An unknown family still gets a column, under a
+# prettified name: these names have already churned twice, and a rename must add
+# a column rather than silently empty the benchmark plot again.
 BENCH_LABELS = {
     "gpqa_diamond_unsat": "GPQA Unsat",
     "gpqa_diamond": "GPQA Diamond",
@@ -189,12 +172,10 @@ def bench_label(family: str) -> str:
 
 
 def bench_columns(coverage: dict[str, int]) -> list[dict]:
-    """{family: endpoints scored} -> column specs, in plot-axis order.
-
-    Rank 0 first, then rank 1 (that pair is what the scatter draws), then the
-    rest most-covered first. The dicts are the HTML table's column descriptors
-    (`k`, `label`, `num`) plus the CSV header and the plot-title short name.
-    """
+    """{family: endpoints scored} -> column specs, in plot-axis order: rank 0
+    first, then rank 1 (that pair is what the scatter draws), then the rest
+    most-covered first. The dicts are the HTML table's column descriptors (`k`,
+    `label`, `num`) plus the CSV header and the plot-title short name."""
     return [
         {
             "family": f,
@@ -245,7 +226,8 @@ def http_raw(
 
     Transport errors, 429s and 5xx are retried; every other 4xx is permanent, so
     it fails on the first attempt and the message names the exact URL that
-    answered (a mistyped model ref and a dead API path look identical otherwise).
+    answered -- a mistyped model ref and a dead API path look identical
+    otherwise.
     """
     last_exc: Exception | None = None
     for attempt in range(retries):
@@ -284,11 +266,8 @@ def _norm_id(ref: str) -> str:
 
 def suggest_models(ref: str, *, limit: int = 3) -> list[str]:
     """OpenRouter ids closest to a ref that 404'd, from the public model list.
-
     A missing slash scores 1.0 ("tencent-hy4-flash" -> "tencent/hy4-flash").
-    Returns [] when the catalog is unreachable: the hint is a convenience, the
-    404 message always stands on its own.
-    """
+    Returns [] when the catalog is unreachable."""
     try:
         catalog = http_json(CATALOG_URL, retries=1)
     except FetchError:
@@ -335,7 +314,7 @@ def resolve_permaslug(model: str) -> tuple[str, str]:
     try:
         raw, final_url = http_raw(url, accept="text/html")
     except FetchError as exc:
-        # A 404 here almost always means the model ref is wrong, not the site.
+        # A 404 here means the model ref is wrong, not the site.
         if exc.status != 404:
             raise
         sug = suggest_models(model)
@@ -374,12 +353,9 @@ def resolve_permaslug(model: str) -> tuple[str, str]:
 
 
 def privacy(data_policy: dict | None) -> str:
-    """Endpoint data policy -> privacy label.
-
-    ZDR (zero data retention) = the provider keeps nothing; that is "private".
-    Retaining prompts (abuse scanning etc.) without training is "no ZDR".
-    Training on your data is the least private bucket, and implies no ZDR.
-    """
+    """Endpoint data policy -> privacy label. Training on your data is the least
+    private bucket and implies no ZDR; retaining prompts (abuse scanning etc.)
+    without training is "no ZDR"; keeping nothing is "private"."""
     if not data_policy:
         return ""
     if data_policy.get("training") or data_policy.get("trainingOpenRouter"):
@@ -413,7 +389,6 @@ def avg_series(buckets: list, endpoint_id: str) -> float | None:
 def collect(
     model: str, permaslug_arg: str | None, variant_arg: str | None, time_range: str
 ) -> dict:
-    """Fetch everything and return the report payload."""
     model, permaslug_hint = parse_model_ref(model)
     if permaslug_arg or permaslug_hint:
         permaslug, variant = (
@@ -431,9 +406,7 @@ def collect(
     if isinstance(endpoints, dict) and "data" in endpoints:
         endpoints = endpoints["data"]
 
-    # Per-endpoint AutoExacto scores: one entry per benchmark type and endpoint,
-    # grouped into families (see bench_family) because OpenRouter splits a
-    # benchmark into sub-variants and renames the whole thing between releases.
+    # Per-endpoint AutoExacto scores, grouped into families (bench_family).
     scores = http_json(f"{FRONTEND}/stats/benchmark-scores?permaslug={permaslug}")
     if isinstance(scores, dict) and "data" in scores:
         scores = (
@@ -512,28 +485,24 @@ def collect(
         summ = bucket(eid)
         # Provider label: display name plus the service-tier / region suffix the
         # provider slug carries (openai/flex -> OpenAI:flex, azure/us -> Azure:us).
-        # A suffix that just restates the quantization (reka/fp8, baseten/fp4) is
-        # not a tier — the quantization column already disambiguates those.
+        # A suffix that just restates the quantization (reka/fp8) is not a tier.
         slug = e.get("provider_slug") or e.get("provider_name") or ""
         display = e.get("provider_display_name") or e.get("provider_name") or ""
         suffix = slug.split("/", 1)[1] if "/" in slug else None
         if suffix and suffix == (e.get("quantization") or ""):
             suffix = None
         provider_label = f"{display}:{suffix}" if suffix else display
-        # Effective input/output = the observed weighted price per M tokens
-        # (OpenRouter's "Effective pricing" figure: provider discounts plus the
-        # realized cache-hit mix), not the flat post-discount token rate. For
-        # models whose providers share one list price the realized figure is the
-        # only differentiator. Endpoints without traffic fall back to the
-        # post-discount token price.
+        # Effective input/output = the observed weighted price per M tokens, not
+        # the flat post-discount token rate; for models whose providers share one
+        # list price it is the only differentiator. Endpoints without traffic
+        # fall back to the post-discount token price.
         eff_in = summ.get("weighted_input")
         eff_out = summ.get("weighted_output")
         if eff_in is None:
             eff_in = per_m(pricing.get("prompt"))
         if eff_out is None:
             eff_out = per_m(pricing.get("completion"))
-        # One column per benchmark family the endpoint was scored on, averaged
-        # over that family's sub-variants and stored under a flat bench_* key.
+        # One column per benchmark family, averaged over its sub-variants.
         bench = {
             fam: pct(statistics.mean(vals), 1)
             for fam, vals in (summ.get("bench") or {}).items()
@@ -581,8 +550,7 @@ def collect(
                 and 0 < discount < 1
             ):
                 row["lst_cache"] = round(cache_read_effective / (1 - discount), 6)
-        # Blended agentic price: AGENTIC_INPUT_SHARE of effective input +
-        # AGENTIC_OUTPUT_SHARE of effective output, $ per million tokens.
+        # Blended agentic price, $ per million tokens.
         row["eff_price"] = (
             round(eff_in * AGENTIC_INPUT_SHARE + eff_out * AGENTIC_OUTPUT_SHARE, 4)
             if eff_in is not None and eff_out is not None
@@ -816,10 +784,8 @@ const COLS = [
   {k: "so_err",    label: "Structured out err avg %", num: true, fmt: v => f2(v)},
 ];
 
-// AutoExacto benchmark families this report carries, ordered by the script:
-// reasoning family first, then tool-calling quality, then the rest. The labels
-// come from OpenRouter, so a renamed or newly added benchmark becomes a column
-// here without touching this template.
+// AutoExacto benchmark families, ordered by the script. The labels come from
+// OpenRouter, so a renamed or added benchmark becomes a column here untouched.
 const BENCH = (DATA.bench_columns || []).map(c => ({...c, fmt: v => f1(v)}));
 const ALL_COLS = COLS.concat(BENCH);
 
@@ -906,10 +872,9 @@ const PLOT_DEFS = [
 ];
 
 // The AutoExacto scatter: the first two benchmark families of the rows being
-// drawn (reasoning vs tool-calling quality — the signals Auto Exacto routes
-// on). With a single family, or a pair hardly any endpoint has both scores for,
-// it plots the score against throughput instead; with no scores at all the card
-// says so rather than rendering an empty plot.
+// drawn (reasoning vs tool-calling quality). With a single family, or a pair
+// hardly any endpoint has both scores for, it plots the score against throughput
+// instead; with no scores at all the card says so rather than rendering empty.
 const THROUGHPUT_COL = {short: "Throughput", label: "Throughput (tok/s)", k: "throughput"};
 function benchPlotDef(rows){
   const cols = BENCH.filter(c => rows.some(r => r[c.k] != null));
@@ -1018,10 +983,9 @@ function drawPlots(hostId, rows, defs){
       c.addEventListener("click", () => toggleId(r.endpoint_id));
       svg.appendChild(c);
     }
-    // Crosshair: vertical + horizontal bars crossing under the mouse. Clicking
-    // the background (not a point) deselects every plotted provider NOT in the
-    // region between the cross and the plot's most desirable corner — i.e. any
-    // provider at least one axis on the bad side of the cross.
+    // Crosshair under the mouse. Clicking the background (not a point)
+    // deselects every plotted provider at least one axis on the bad side of the
+    // cross.
     const cv = document.createElementNS(ns, "line");
     cv.setAttribute("class", "cross");
     const ch = document.createElementNS(ns, "line");
@@ -1158,8 +1122,8 @@ function routingFor(i){
   // Strict allow-list: order carries the selected routing slugs (tier/region
   // slugs opt their endpoint in), and allow_fallbacks: false stops the router
   // from ever serving a deselected provider as a fallback. An `ignore` list is
-  // NOT emitted: a base-slug ignore ("openai") is matched against the whole
-  // provider family and also kills selected tier endpoints like openai/flex.
+  // NOT emitted: a base-slug ignore ("openai") matches the whole provider
+  // family and also kills selected tier endpoints like openai/flex.
   const order = [];
   for (const [slug, rows] of bySlug) {
     if (rows.some(r => st.selected.has(r.endpoint_id))) order.push(slug);
@@ -1169,10 +1133,9 @@ function routingFor(i){
   routing.allow_fallbacks = false;
   return routing;
 }
-// An override is emitted whenever the user deselected at least one provider
-// (single-provider models never need one). With everything deselected the
-// entry records the intent with an empty order — such a request fails at
-// OpenRouter rather than silently re-enabling providers.
+// An override is emitted whenever the user deselected at least one provider.
+// With everything deselected the entry records the intent with an empty order,
+// so the request fails at OpenRouter rather than silently re-enabling providers.
 function hasOverride(m, i){
   if (m.rows.length <= 1) return false;
   return m.rows.some(r => !STATES[i].selected.has(r.endpoint_id));

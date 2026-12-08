@@ -7,8 +7,7 @@ on:
     branches: ["*"]
   workflow_dispatch:
 
-# When this workflow is queued, automatically cancel any previous running
-# or pending jobs from the same branch
+# Cancel previous runs of the same branch.
 concurrency:
   group: maya-${{ github.ref }}
   cancel-in-progress: true
@@ -21,17 +20,15 @@ jobs:
   build:
     name: linux-64 engine compile
     runs-on: ubuntu-latest
-    # The maya-hy4 CUDA engine compiles from source on every cache miss; no GPU
-    # is needed (nvcc only), but it takes a while on a 4-core runner. Model
-    # files are never touched: this job proves the recipe compiles, nothing more.
+    # The maya-hy4 engine compiles from source on every cache miss; no GPU is
+    # needed (nvcc only). Model files are never touched.
     timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
-      # Installing this environment builds the local maya path recipe: the app
-      # tree, the pinned llama.cpp commit, and the maya-hy4 engine compiled
-      # with Maya's own CMake flags against CUDA 13.1.
+      # Builds the local maya path recipe: app tree, pinned llama.cpp commit and
+      # the maya-hy4 engine.
       - uses: prefix-dev/setup-pixi@v0
         with:
           pixi-version: v0.85.0
@@ -39,10 +36,8 @@ jobs:
           cache: true
           locked: true
 
-      # The engine, Maya's own build stamp (source hash + architectures + the
-      # CUDA runtime dirs it links), the vendored llama.cpp, and the app tree's
-      # version stamp. The environment carries no compiler, so a recipe that
-      # silently stopped compiling would leave build/maya-hy4 absent here.
+      # The environment carries no compiler, so a recipe that silently stopped
+      # compiling would leave build/maya-hy4 absent here.
       - name: Check the compiled engine and its stamp
         timeout-minutes: 10
         run: |
@@ -63,9 +58,8 @@ jobs:
           PY
           EOF
 
-      # The engine links the CUDA runtime the recipe ships (cudart, cublas,
-      # curand) instead of a system toolkit; every dependency must resolve from
-      # the environment, the way scripts/maya/run.py sets it up at a start.
+      # The engine links the CUDA runtime the recipe ships instead of a system
+      # toolkit; every dependency must resolve from the environment.
       - name: Check the engine's dynamic links
         timeout-minutes: 5
         run: |

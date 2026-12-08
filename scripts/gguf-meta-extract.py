@@ -19,36 +19,21 @@ id is unknown here -- the file's own bytes won), or `table-unverified` (no usabl
 offset, i.e. the last tensor of a file whose total size went unreported).
 
 `bits_per_weight` is `total_bytes * 8 / n_points`, the measured figure whatever
-settled the size, and the one a quant name is quoted at. It equals
-`bytes_per_point * 8` except where ik-llama's per-row scale overhead is part of
-the payload, and it is the only bpw that means anything for a type id this table
-does not describe.
+settled the size, and the one a quant name is quoted at.
 
 Usage
 -----
     pip install huggingface_hub requests        # gguf is optional (nicer names)
 
-    # whole directory:
-    python gguf_tensor_csv.py \
-        https://huggingface.co/unsloth/GLM-5.2-GGUF/tree/main/UD-IQ1_S \
-        -o glm52_iq1s.csv
-
-    # single file (when several variant GGUFs share one folder):
-    python gguf_tensor_csv.py \
-        https://huggingface.co/owner/repo/blob/main/model-IQ2XXS.gguf \
-        -o model.csv
-
-    # glob pattern (match multiple .gguf files by name):
-    python gguf_tensor_csv.py \
-        'https://huggingface.co/owner/repo/blob/main/Hy3-UD128-*' \
-        -o hy3_ud128.csv
+    # whole directory, a single file (blob URL), or a glob over the filename:
+    python gguf-meta-extract.py <url> -o out.csv
 
     # private/gated repos:
-    HF_TOKEN=hf_xxx python gguf_tensor_csv.py <url> -o out.csv
+    HF_TOKEN=hf_xxx python gguf-meta-extract.py <url> -o out.csv
 
-    # -v/--verbose additionally prints the KV-cache size derivation and the
-    # per-layer-group breakdown behind every KV row (where the excluded
-    # NextN/MTP blocks are named too)
+    # -v/--verbose prints the KV-cache size derivation and the per-layer-group
+    # breakdown behind every KV row (where the excluded NextN/MTP blocks are
+    # named too)
 
 The header parser, the ggml type table and the lazy-read rules live in
 gguf_common.py, which perplexity.py shares so that a run's `# model:` provenance
@@ -106,8 +91,7 @@ def fetch_prefix(url, n, headers, timeout=120):
 
     Streams and stops at n, so it is safe even if the server ignores the Range
     header. The total comes from `Content-Range` and is what lets the *last*
-    tensor's size be read off its offset; it is None when the response carried
-    none (a server that ignored the Range, or said `*/?`).
+    tensor's size be read off its offset; None when the response carried none.
     """
     h = dict(headers)
     h["Range"] = f"bytes=0-{n - 1}"
@@ -133,9 +117,8 @@ def fetch_prefix(url, n, headers, timeout=120):
 def read_gguf_tensors(
     url, headers, start=HEADER_START, growth=4, cap=HEADER_CAP, quiet=False
 ):
-    """Fetch increasing prefixes until the header parses.
-    Returns a `gguf_common.GgufHeader` with `file_size` set when the server
-    reported the total (see `fetch_prefix`)."""
+    """Fetch increasing prefixes until the header parses; `file_size` is set when
+    the server reported the total (see `fetch_prefix`)."""
     n = start
     while True:
         buf, total = fetch_prefix(url, n, headers)
@@ -171,20 +154,15 @@ _DENSE_FFN = ("ffn_gate", "ffn_up", "ffn_down")
 
 # MoVA ("mixture of value attention", `k2-horizon`): the V projection is itself a
 # router over `attention.value_expert_count` experts, `attn_v_exps` replacing the
-# block's plain `attn_v`. It is a routed expert tensor by name, but neither of the
-# two things the `*_exps.*` bucket exists to say is true of it:
-#
+# block's plain `attn_v`. It is a routed expert tensor by name, but:
 #   * its top-k is `attention.value_expert_used_count`, NOT the FFN router's
-#     `expert_used_count` (4 of 64 vs 8 of 100 on K2-Horizon-MoVA-36B-A4B) -- so
-#     the activated-bytes figure must not use the FFN's k;
-#   * `--cpu-moe` cannot offload it. llama.cpp's override regex is
+#     `expert_used_count`, so activated bytes must not use the FFN's k;
+#   * `--cpu-moe` cannot offload it: llama.cpp's override regex is
 #     `\.ffn_(up|down|gate|gate_up)_(ch|)exps` (LLM_FFN_EXPS_REGEX in
-#     common/common.h), which `attn_v_exps` does not match, so these weights stay
-#     in VRAM however aggressively the FFN experts are pushed to host RAM.
+#     common/common.h), which `attn_v_exps` does not match.
 #
 # It changes nothing about the KV cache: build_routed_value() sums the selected
-# experts' outputs into one `n_embd_v_gqa`-wide V row before build_attn(), so the
-# cache is an ordinary GQA cache of the same width a plain `attn_v` would give.
+# experts into one `n_embd_v_gqa`-wide V row before build_attn().
 _VALUE_EXPERTS = "attn_v_exps"
 
 
@@ -193,14 +171,9 @@ def build_row(ts):
 
     `bytes_per_point` keeps the block-payload meaning when the type table settled
     the size (the ik-llama per-row scale overhead is folded into `total_bytes` and
-    is not expressible per point), and becomes the measured payload/point when the
-    offsets settled it -- which is the only number that means anything for a type
-    id this table does not describe, or for an unknown one.
-
-    `bits_per_weight` is measured off the settled payload in both cases, so it is
-    `bytes_per_point * 8` plus exactly that row-scale overhead -- and for an id
-    with no entry in `GGML_SIZES`, it is the only bits-per-weight this file can
-    report at all.
+    is not expressible per point), and becomes the measured payload/point when
+    the offsets settled it -- the only number that means anything for a type id
+    this table does not describe.
     """
     m = _BLK.match(ts.name)
     if m:
@@ -221,8 +194,7 @@ def build_row(ts):
         bpp = f"{ts.nbytes / n_points:.6g}" if n_points else ""
         total = ts.nbytes
     # Both operands come from the settled size and the header's own dims, so a
-    # re-numbered type id still yields a real bpw; `n_points == 0` (a tensor with
-    # an empty shape) has no bits per weight to report.
+    # re-numbered type id still yields a real bpw.
     bpw = f"{ts.nbytes * 8 / n_points:.6g}" if ts.nbytes and n_points else ""
     return [layer, tname, geometry, n_points, qname, bpp, total, bpw, ts.source]
 
@@ -230,15 +202,11 @@ def build_row(ts):
 def _size_source_note(gguf_headers, unverified, metadata, gib):
     """stderr note about where each tensor's byte size came from.
 
-    A ggml type id is an integer with no registry behind it, so a quantization
-    fork that re-numbered its enum makes `GGML_SIZES` -- and with it the CSV's
-    `quant` column and any total derived from block sizes -- describe a format the
-    file does not hold. Agention's Gyro trellis types, for instance, occupy ids
-    144-149, which ik_llama.cpp spells IQ4_KS / IQ2_KS / IQ4_KSS / Q8_K16 /
-    Q8_K32 / Q8_KR8 at 2.25-9.25 bpw, and hold 1.625-3.625 bpw instead.
-
-    The offsets cannot be wrong about their own file, so sizes come from there and
-    this note names the ids where the two sources disagreed.
+    A ggml type id is an integer with no registry behind it, so a fork that
+    re-numbered its enum makes `GGML_SIZES` -- and with it the CSV's `quant`
+    column -- describe a format the file does not hold. The offsets cannot be
+    wrong about their own file, so sizes come from there and this note names the
+    ids where the two sources disagreed.
     """
     renumbered = {}
     for hdr in gguf_headers:
@@ -303,17 +271,15 @@ def _size_source_note(gguf_headers, unverified, metadata, gib):
 # --------------------------------------------------------------------------- #
 # Context / scratch VRAM estimate
 # --------------------------------------------------------------------------- #
-# Fixed CUDA context + driver/handle overhead per device. This is the part of
-# VRAM usage that does NOT scale with context length, batch size, or KV-cache
-# quantization. ~400 MiB is a rough but typical figure for the llama.cpp CUDA
-# backend; adjust for your driver/GPU.
+# Fixed CUDA context + driver/handle overhead per device: the part of VRAM usage
+# that does NOT scale with context length, batch size or KV-cache quantization.
 CUDA_CTX_OVERHEAD = 400 << 20
 
 
 # Match the per-layer KV-cache-defining tensors by their exact (blk.N-stripped)
-# name. Exact matching matters: a substring test would wrongly catch tensors
-# like `indexer.attn_k.weight` (the sparse-attention lightning indexer in
-# DeepSeek/GLM-style models), which is NOT part of the KV cache.
+# name: a substring test would wrongly catch `indexer.attn_k.weight` (the
+# sparse-attention lightning indexer in DeepSeek/GLM-style models), which is NOT
+# part of the KV cache.
 _RE_ATTN_K = re.compile(r"^blk\.\d+\.attn_k\.weight$")
 _RE_ATTN_V = re.compile(r"^blk\.\d+\.attn_v\.weight$")
 # MLA (Multi-head Latent Attention, e.g. DeepSeek / GLM-4.6+): llama.cpp caches
@@ -334,29 +300,18 @@ def _norm_per_layer(val, n_layer):
 def _n_loops(md):
     """Effective cache-layer expansion factor of a looped model, >= 1.
 
-    An arch that carries `{arch}.num_loops` (nanbeige) runs its `block_count`
-    physical blocks that many times and gives **every pass its own KV-cache
-    layer**: its loader tiles the per-layer hparam arrays and sets
-    `n_layer_all = block_count * num_loops` (`src/models/nanbeige.cpp`), and
-    the cache is allocated over `n_layer()` == `n_layer_all`. Sizing on
-    `block_count` alone understates the cache by exactly this factor.
+    An arch carrying `{arch}.num_loops` (nanbeige) runs its `block_count`
+    physical blocks that many times, each pass with its own KV-cache layer:
+    `n_layer_all = block_count * num_loops` (`src/models/nanbeige.cpp`).
+    `inkling2_loop` repeats only its `[loop.start, loop.end)` core but allocates
+    a cache slot per extra visit: `n_slot = n_layer + (count - 1) * (end - start)`
+    (`src/models/inkling2-loop.cpp`); when that is an integer multiple of
+    `n_layer`, ModelKV's uniform `n_loops` reproduces the slot count exactly.
 
-    `inkling2_loop` instead repeats only its `[loop.start, loop.end)` core, but
-    allocates a cache slot for each extra visit: `n_slot = n_layer +
-    (count - 1) * (end - start)` (`src/models/inkling2-loop.cpp`). When that is
-    an integer multiple of `n_layer`, `ModelKV`'s uniform `n_loops` factor
-    reproduces the slot count exactly -- on Inkling-2-Mini the core is half the
-    stack, so 24 physical slots become 48.
-
-    This function only *reads* the keys: the expansion itself is `ModelKV`'s
-    `n_loops` field, so it applies to the hand-curated `MODEL_KV` table and the
-    KLD report too.
-
-    Not every looped architecture expands here. `sensenova_loop` counts one block
-    per *visit* in `block_count` already and aliases the later visits onto the
-    first visit's tensors, so its cache is sized correctly with `n_loops == 1`;
-    reading a loop count for it too would square the expansion. `_loop_schedule`
-    is what knows about that one.
+    The expansion itself is ModelKV's `n_loops` field, so it applies to the
+    hand-curated `MODEL_KV` table too. Not every looped architecture expands
+    here: `sensenova_loop` counts one block per *visit* in `block_count` already,
+    so its cache is right with `n_loops == 1` (`_loop_schedule` knows that one).
     """
     arch = md.get("general.architecture")
     if arch == "inkling2_loop":
@@ -383,25 +338,17 @@ def _n_loops(md):
 def _loop_schedule(md):
     """Execution plan of a looped transformer, or None.
 
-    Returns ``(start, end, count, n_physical)``: layers ``[start, end)`` of the
-    *plan* run ``count`` times, and `n_physical` is how many distinct blocks the
-    file actually stores weights for.
+    Returns ``(start, end, count, n_physical)``: plan layers ``[start, end)`` run
+    ``count`` times, and `n_physical` is how many distinct blocks the file stores
+    weights for. Two shapes, which is why this is not folded into `_n_loops`:
 
-    Two shapes, and they expand differently -- which is why this is not folded
-    into `_n_loops`:
-
-    * **Aliased visits** (`sensenova_loop`): the file stores the looped block
-      once and `block_count` counts one block *per visit*, so the plan is already
-      expanded and `n_layer_all = block_count`. `start` / `end` / `count` are the
-      GGUF's own keys, the second and later visits own no tensors (the loader
-      aliases them onto the first visit's), and
-      ``n_physical = n_layer - (count - 1) * (end - start)``. The weights are
-      shared but every visit gets its own KV / recurrent state, so the cache is
-      sized on the expanded plan -- decided by `block_count`, never here.
-    * **Repeated passes** (`nanbeige`): `num_loops` runs every one of the
-      `block_count` physical blocks again (`_n_loops`, which feeds `ModelKV`'s
-      `n_loops`); there is nothing to alias, so the plan is the whole stack and
-      the two counts coincide.
+    * **Aliased visits** (`sensenova_loop`): `block_count` counts one block *per
+      visit*, so the plan is already expanded and `n_layer_all = block_count`.
+      The second and later visits own no tensors, and ``n_physical = n_layer -
+      (count - 1) * (end - start)``. The weights are shared but every visit gets
+      its own KV / recurrent state, so the cache is sized on `block_count`.
+    * **Repeated passes** (`nanbeige`): `num_loops` runs every physical block
+      again (`_n_loops`); nothing to alias, so both counts coincide.
 
     The counts exist for the *weight* summary: a looped layer is traversed more
     than once per token, while the resident set stays one copy of each block.
@@ -443,7 +390,7 @@ def _loop_schedule(md):
 def _swa_flags(pattern, n_layer, dense_first=False):
     """Per-layer SWA bool list, mirroring `llama_hparams::set_swa_pattern`.
 
-    * Array form (e.g. gemma4, lfm2, mimo2): one bool per layer, True => SWA.
+    * Array form (gemma4, lfm2, mimo2): one bool per layer, True => SWA.
     * Scalar period `n`: with ``dense_first=False`` layer il is SWA iff
       `il % n < n-1` (the full-attention layer sits at the END of each group of
       n); with ``dense_first=True`` iff `il % n != 0` (at the START). `n == 0`
@@ -467,22 +414,19 @@ def _swa_flags(pattern, n_layer, dense_first=False):
 
 
 # Per-architecture sliding-window pattern, mirroring the
-# `hparams.set_swa_pattern(period, dense_first)` call in each arch's loader in
-# llama.cpp (`src/models/<arch>.cpp`). arch name -> (default period, dense_first);
+# `hparams.set_swa_pattern(period, dense_first)` call in each arch's loader
+# (`src/models/<arch>.cpp`). arch name -> (default period, dense_first);
 # period 0 => every layer is SWA, period 1 => none is.
 #
-# This table is not redundant with the GGUF: `attention.sliding_window_pattern`
-# is optional and, when present, only overrides the *period* -- the dense-first
-# phase lives exclusively in the arch code, as does the period itself for the
-# many GGUFs that omit the key. Without it a model that declares
-# `attention.sliding_window` but no pattern (every Laguna and Gemma-3 GGUF, for
-# two) is sized as if all its layers were full-attention, overstating the cache
-# several-fold.
+# Not redundant with the GGUF: `attention.sliding_window_pattern` is optional
+# and, when present, only overrides the *period*. The dense-first phase lives
+# exclusively in the arch code, as does the period itself for the many GGUFs
+# that omit the key. Without it, a model declaring `attention.sliding_window`
+# but no pattern (Laguna, Gemma-3) is sized as all full-attention.
 #
 # Architectures that read the pattern as a per-layer bool array (gemma4, lfm2,
-# mimo2, step35, nanbeige, dflash) need no entry -- `_swa_flags` takes the array
-# straight from the GGUF. cohere2moe and mellum are deliberately absent: their
-# loaders apply a period only when the key is present, and fall back to no SWA.
+# mimo2, step35, nanbeige, dflash) need no entry. cohere2moe and mellum are
+# deliberately absent: their loaders apply a period only when the key is present.
 _ARCH_SWA_PATTERN = {
     "afmoe": (4, False),
     "cohere2": (4, False),
@@ -516,19 +460,13 @@ _ARCH_SWA_PATTERN = {
 #
 # i.e. the attention layer sits at the END of each group of `interval`, and the
 # NextN/MTP blocks past `n_layer()` are dense-attention and never recurrent.
-#
-# This table is what tells the sizing which layers cache at all on this family:
-# every *other* hybrid (nemotron-h, falcon-h1, jamba, granite-hybrid, lfm2,
+# Every *other* hybrid (nemotron-h, falcon-h1, jamba, granite-hybrid, lfm2,
 # plamo2, kimi-linear) zeroes `head_count_kv` on its recurrent blocks, which the
-# generic path in `_model_kv_from_metadata` already picks up, but a Qwen3.5/3.6
-# GGUF carries a plain scalar `attention.head_count_kv` covering every block.
-# Without this, three quarters of a Qwen3.6 stack is sized as full attention --
-# for Qwen3.6-27B, 65 cache layers instead of 16, a ~4x overstatement. Qwen4's
-# `qwen4exp` is the same shape: 48 blocks at interval 4 leave 12 that cache.
-# `sensenova_loop` is the same trunk (`llama_model_sensenova_loop` derives from
-# `llama_model_qwen35` and its `load_arch_hparams` defers to the parent's): it
-# *requires* `attention.recurrent_layers`, but the stride is what the parent
-# falls back to when the key is missing.
+# generic path already picks up; a Qwen3.5/3.6 GGUF carries a plain scalar
+# `attention.head_count_kv` covering every block, so without this table three
+# quarters of a Qwen3.6 stack is sized as full attention. `sensenova_loop` is the
+# same trunk (`llama_model_sensenova_loop` derives from `llama_model_qwen35`): it
+# requires `attention.recurrent_layers`, but the stride is the parent's fallback.
 _ARCH_FULL_ATTN_INTERVAL = {
     "qwen35",
     "qwen35moe",
@@ -540,16 +478,12 @@ _DEFAULT_FULL_ATTN_INTERVAL = 4  # the fallback every one of those loaders hardc
 
 # Architectures whose NextN/MTP blocks get NO layer in the main attention cache.
 # `llama_kv_cache` loops over `n_layer_all`, not `n_layer()`, so an MTP block is
-# cached by default like any other dense block; only these architectures pass a
-# filter that drops it, giving it a separate context of its own instead,
-# allocated only when a run enables speculative decoding:
-#
+# cached by default like any other dense block; only these pass a filter that
+# drops it, giving it a separate context allocated only for speculative decoding:
 #   * `mtp_on_hybrid_qwen35` (qwen35, qwen35moe) and the STEP35/HY_V3 branch;
 #   * hy_v4_flash's `il < n_layer()` pair of filters in llama-model.cpp;
 #   * the shared GLM_DSA / DEEPSEEK32 case, whose `filter_mla = il < n_layer()`
-#     covers the trunk alone ("the nextn layer(s) are never attended by the trunk
-#     graph"). GLM-5.2 is a live example: 79 blocks, 1 MTP block, 78 cached.
-#
+#     covers the trunk alone. GLM-5.2: 79 blocks, 1 MTP block, 78 cached.
 # Every other MTP-carrying arch (glm4-moe, bailingmoe2/3, exaone-moe, mimo2,
 # cohere2moe, ...) keeps the block in the main cache, so its layer count really
 # is `block_count`.
@@ -563,15 +497,12 @@ _ARCH_MTP_NO_CACHE = {
     "deepseek32",
     # `qwen4exp`'s QSA MTP block is a full-attention layer, but the trunk's
     # `filter_attn` / `filter_idx` both require `il < n_layer()`; the MTP context
-    # allocates that one block on its own only for speculative decoding
-    # (llama-model.cpp). Qwen4-35B-A3B's 41 blocks (40 trunk + 1 MTP) therefore
-    # cache 10 layers, not the 11 its GGUF's `attn_k` tensor count suggests.
+    # allocates it only for speculative decoding. Qwen4-35B-A3B's 41 blocks
+    # (40 trunk + 1 MTP) cache 10 layers, not the 11 its `attn_k` tensors suggest.
     "qwen4exp",
-    # `sensenova_loop`'s MTP head is a `qwen35`-style dense block: llama-model.cpp
-    # puts the arch in `mtp_on_hybrid_qwen` (its MTP context is a plain attention
-    # cache, built only for speculative decoding) and its hybrid filters are
-    # `il < n_layer() && ...`, so the block is in neither the attention cache nor
-    # the recurrent state. Its `is_recr` entry is required to be false.
+    # `sensenova_loop`'s MTP head is a `qwen35`-style dense block in
+    # `mtp_on_hybrid_qwen`, and its hybrid filters are `il < n_layer() && ...`,
+    # so the block is in neither the attention cache nor the recurrent state.
     "sensenova_loop",
 }
 
@@ -580,14 +511,12 @@ def _recurrent_flags(md, arch, n_layer):
     """Per-layer "this block is recurrent" bool list, or None if not a hybrid.
 
     A recurrent (conv / linear-attention / SSM) block keeps a fixed-size state
-    instead of a KV cache, so it must be excluded from the token cache and
-    charged the state buffer of `_recurrent_state_group` instead.
-
-    `{arch}.attention.recurrent_layers` is the explicit array form and wins
-    wherever present (it is what `llama-model-saver.cpp` writes back);
+    instead of a KV cache, so it is excluded from the token cache and charged the
+    state buffer of `_recurrent_state_group` instead. The explicit
+    `{arch}.attention.recurrent_layers` array wins wherever present;
     `_ARCH_FULL_ATTN_INTERVAL` is the stride fallback. Architectures marking
-    recurrence by zeroing `head_count_kv` return None here and are handled by the
-    caller's generic `head_kv[il] == 0` test.
+    recurrence by zeroing `head_count_kv` return None here, for the caller's
+    generic `head_kv[il] == 0` test.
     """
     flags = _norm_per_layer(md.get(f"{arch}.attention.recurrent_layers"), n_layer)
     if flags is not None:
@@ -605,12 +534,11 @@ def _shortconv_state_group(md, arch, head_kv, n_embd, key_length, layers):
     """Inkling2's per-layer shortconv history, as a `CompressedKV`.
 
     Unlike LFM2's shortconv, Inkling2 keeps this state *alongside* the attention
-    KV cache: every layer convolves K and V plus the attention output and FFN
-    output, so the state is `n_sconv_channels * (l_cache - 1)` f32 elements
-    (llama-hparams.cpp). `n_sconv_channels` is the widest layer's
-    `2*n_embd_k_gqa + 2*n_embd` (src/models/inkling2.cpp). It does not scale with
-    the context, and `ModelKV.n_loops` expands the layer count for the looped
-    variant just as it does the KV slots.
+    KV cache: every layer convolves K and V plus the attention and FFN outputs,
+    so the state is `n_sconv_channels * (l_cache - 1)` f32 elements
+    (llama-hparams.cpp), with `n_sconv_channels` the widest layer's
+    `2*n_embd_k_gqa + 2*n_embd`. It does not scale with the context, and
+    `ModelKV.n_loops` expands the layer count as it does the KV slots.
     """
     if arch not in ("inkling2", "inkling2_loop") or not layers:
         return None
@@ -638,14 +566,10 @@ def _recurrent_state_group(md, arch, n_head, n_embd, layers):
 
     `llama_memory_recurrent` allocates, per recurrent layer and per sequence, two
     f32 tensors: a rolling/conv state of `n_embd_r()` and a recurrent state of
-    `n_embd_s()` (llama-hparams.cpp). Neither scales with the context, which is
-    exactly `CompressedKV`'s `ratio == 0` shape -- one fixed row, forced f32,
-    per_seq -- so it rides along in `ModelKV` with the rest of the arithmetic
-    instead of being bolted on as a separate additive line.
-
-    Both widths mirror llama.cpp's branch order: RWKV, then LFM2's short conv,
-    then Kimi's KDA, then the Mamba default. Returns None when the model carries
-    none of those hparams (every ordinary transformer).
+    `n_embd_s()` (llama-hparams.cpp). Neither scales with the context --
+    `CompressedKV`'s `ratio == 0` shape. Both widths mirror llama.cpp's branch
+    order: RWKV, then LFM2's short conv, then Kimi's KDA, then the Mamba default.
+    Returns None when the model carries none of those hparams.
     """
     if not layers:
         return None
@@ -692,22 +616,16 @@ def _ple_conv_state_group(md, arch, n_embd, recr_layers):
 
     An n-gram PLE layer (`{arch}.ple.layers`, qwen4exp) runs a depthwise
     convolution over the hyper-connection streams and needs its history kept
-    across tokens. It cannot share the delta-net conv state next door -- Meta
-    mirrors `cache_r_l` per head, which leaves a history packed behind the first
-    one unaddressable -- so `llama_memory_recurrent` gives it a third tensor,
-    `cache_ple_r_l`, of
+    across tokens. It cannot share the delta-net conv state next door, so
+    `llama_memory_recurrent` gives it a third tensor, `cache_ple_r_l`, of
 
         ple_conv_state() = (ple.conv_kernel - 1) * ple.ngram_size
                            * hyper_connection.count * n_embd
 
-    f32 elements (llama-hparams.cpp), on the same `mem_size * (1 + n_rs_seq)` rows
-    as `r`/`s`. Context-independent, hence `ratio = 0` / one fixed row per
-    sequence, exactly like `_recurrent_state_group`.
-
-    Only PLE layers that are also *recurrent* get one: the tensor is allocated
-    inside `llama_memory_recurrent`'s loop, after `filter_recr` has already
-    rejected the dense-attention layers. Returns None when the model has no PLE
-    layer, or when its PLE layer is not recurrent.
+    f32 elements (llama-hparams.cpp), on the same rows as `r`/`s`. Only PLE
+    layers that are also *recurrent* get one: the tensor is allocated inside
+    `llama_memory_recurrent`'s loop, after `filter_recr` rejected the
+    dense-attention layers.
     """
 
     def g(key):
@@ -736,60 +654,49 @@ def _ple_conv_state_group(md, arch, n_embd, recr_layers):
 
 # Architectures whose loader forces K-only cache storage without the GGUF saying
 # so. DeepSeek-V4 fakes `is_mla()` on all four of its cache hparam copies
-# (`dsv4_make_k_only` in llama-kv-cache-dsv4.cpp) purely to get `has_v = false`
-# storage, so `attention.value_length` is never allocated -- exactly as for a real
-# MLA model, but without `key_length_mla` / `value_length_mla` in the header.
-# deepseek41 fuses K and V the same way: the compressor and the raw `attn_kv`
-# row both emit ONE 512-wide latent per token (`head_count_kv` = 1 covers all
-# 64 attention heads, see `sparse_attn` in DeepSeek's own reference
-# implementation), so the declared `attention.value_length` (512) is dead
-# weight here too.
+# (`dsv4_make_k_only` in llama-kv-cache-dsv4.cpp) to get `has_v = false` storage,
+# so `attention.value_length` is never allocated -- as for a real MLA model, but
+# without the MLA head dims in the header. deepseek41 fuses K and V the same way:
+# the compressor and the raw `attn_kv` row both emit ONE 512-wide latent per
+# token (`head_count_kv` = 1 covers all 64 attention heads).
 _ARCH_K_ONLY_CACHE = {"deepseek4", "deepseek41"}
 
 # Architectures that keep their lightning-indexer keys in the *main* KV cache, as
 # an extra f32 stream of `n_embd_k_idx(il)` next to K/V (`hparams.indexer_kv =
-# true`, allocated in llama-kv-cache.cpp). MiniMax-M3's MSA is the only one.
-# The other architectures that ship `.indexer.` tensors -- deepseek32, glm-dsa,
-# qwen4exp, deepseek4, hyv4 and hy_v4 -- put those keys in a side cache of
-# their own instead, at the run's K quant and (for deepseek4) at one row per 4
-# tokens;
-# `_compressed_groups` models those, so charging them a full-context f32 stream as
-# well would both double-count and overstate the rate.
+# true`, allocated in llama-kv-cache.cpp). MiniMax-M3's MSA is the only one; the
+# other architectures that ship `.indexer.` tensors put those keys in a side cache
+# of their own, modelled by `_compressed_groups`, so charging them a full-context
+# f32 stream as well would double-count.
 _ARCH_INDEXER_KV = {"minimax-m3"}
 
 # Architectures that put their indexer keys in a **full-context side cache** of
 # one row per token, built by fooling a plain `llama_kv_cache` with a doctored
 # copy of the hparams: `n_head_kv_arr` filled with 1 and `n_embd_head_k_full`
-# replaced by `attention.indexer.key_length` (`llama_kv_cache_dsa`'s
-# `hparams_lid` for deepseek32 / glm-dsa, `llama_memory_hybrid_idx`'s
-# `hparams_idx` for qwen4exp). It takes the run's K/V quant and, being a separate
-# cache, is passed no `--kv-tail-tokens` at all.
+# replaced by `attention.indexer.key_length` (`llama_kv_cache_dsa`'s `hparams_lid`
+# for deepseek32 / glm-dsa, `llama_memory_hybrid_idx`'s `hparams_idx` for
+# qwen4exp). It takes the run's K/V quant and, being a separate cache, is passed
+# no `--kv-tail-tokens` at all.
 #
 # Only the *K* width is doctored, so the V side follows `has_v = !is_mla()` on
-# that same copy -- which is why the width is not the same on all three:
-# deepseek32 and glm-dsa are MLA and get no V cache, while qwen4exp declares no
-# MLA head dims and therefore really does allocate a V of `attention.value_length
-# x 1` next to its indexer K, which the graph never reads. Both are transcribed as
-# allocated, not as intended: it is allocation, not arithmetic. That K is not a
-# bare `indexer.key_length` on the k-pool archs -- see
-# `_INDEXER_KPOOL_ROW_SLOTS`.
-# Both DeepSeek-V4 architectures are absent -- their index keys are stored in
-# compressed rows, modelled by `_dsv4_compressed_groups` (V4: a LID cache of its
-# own beside the CSA/HCA caches) and by `_dsv41_compressed_groups` (V4.1: the
-# index keys share the latent's row, so there is no separate cache at all).
+# that same copy: deepseek32 and glm-dsa are MLA and get no V cache, while
+# qwen4exp declares no MLA head dims and does allocate a V of
+# `attention.value_length` next to its indexer K, which the graph never reads.
+# Transcribed as allocated, not as intended. On the k-pool archs the K width is
+# not a bare `indexer.key_length` (`_INDEXER_KPOOL_ROW_SLOTS`). Both DeepSeek-V4
+# architectures are absent: their index keys live in compressed rows.
 _ARCH_INDEXER_SIDE_CACHE = {
     "deepseek32",
     "glm-dsa",
     "qwen4exp",
     # Hy4-preview. Two spellings, two different allocations: the GGUFs of
     # AngelSlim/Hy4-preview-GGUF carry `general.architecture = hyv4` (their own
-    # patched llama.cpp, which is the only build that loads them -- "Neither file
-    # runs on stock llama.cpp"), while upstream's loader name is `hy_v4`.
+    # patched llama.cpp, the only build that loads them), while upstream's loader
+    # name is `hy_v4`.
     "hyv4",
     "hy_v4",
-    # Hy4-Flash's k-pool indexer lives in `llama_memory_idx_iswa`. It shapes the
-    # side cache the same way, but only on the sparse layers that own one and at
-    # a width of `indexer_head_size * indexer_kpool_row` (see below).
+    # Hy4-Flash's k-pool indexer lives in `llama_memory_idx_iswa`: same shape,
+    # but only on the sparse layers that own one, at a width of
+    # `indexer_head_size * indexer_kpool_row`.
     "hy_v4_flash",
 }
 
@@ -797,12 +704,11 @@ _ARCH_INDEXER_SIDE_CACHE = {
 # k-pool row holds. A k-pool indexer caches the raw per-token key *and* the side
 # tensors of its pool in the same row, so `llama_memory_hybrid_idx` and
 # `llama_memory_idx_iswa` both set `n_embd_head_k_full` to
-# `indexer_head_size * indexer_kpool_row` whenever `indexer_kpool > 0` -- and, by
-# also faking an MLA cache, allocate no V tensor beside it. `llama_hparams`
+# `indexer_head_size * indexer_kpool_row` whenever `indexer_kpool > 0`, and by
+# also faking an MLA cache allocate no V tensor beside it. `llama_hparams`
 # defaults the row to 3 ("raw key | gate | pooled key", kept by glm5-next and
-# hy_v4_flash) and `qwen4exp.cpp` narrows it to 2 ("raw key | pooled key"). An
-# arch that never enables pooling -- every other indexer arch here, whose loaders
-# do not read `indexer_kpool` at all -- stores the raw key alone.
+# hy_v4_flash); `qwen4exp.cpp` narrows it to 2 ("raw key | pooled key"). An arch
+# that never enables pooling stores the raw key alone.
 _INDEXER_KPOOL_ROW_SLOTS = {"qwen4exp": 2, "hy_v4_flash": 3}
 _INDEXER_KPOOL_ROW_DEFAULT = 3  # llama_hparams' own default, not 1
 
@@ -818,9 +724,9 @@ _ARCH_INDEXER_TOP_K_GATED = {"hy_v4", "hy_v4_flash"}
 # `llama_kv_cache_dsa` call of llama-model.cpp. `hyv4` is deliberately absent:
 # its patched `create_memory` branch passes `nullptr` for both filters, so its
 # indexer cache is allocated on *every* cached layer even though only the
-# `attention.indexer.is_full` ones (21 of 78 here) are ever written or read by the
-# graph. Hy4-Flash filters on `!is_swa(il) && is_indexer_full(il)` (a layer is
-# forbidden from being both), so only its 12 sparse layers get a row.
+# `attention.indexer.is_full` ones are ever written or read. Hy4-Flash filters on
+# `!is_swa(il) && is_indexer_full(il)` (a layer cannot be both), so only its
+# sparse layers get a row.
 _ARCH_INDEXER_FULL_ONLY = {"glm-dsa", "hy_v4", "hy_v4_flash"}
 
 # The GGUF key carrying that per-layer flag. Upstream reads
@@ -833,21 +739,15 @@ _INDEXER_FULL_TRUE = {"full", "1", "true", "yes"}
 # Architectures whose bespoke cache never receives the KVarN params, so
 # `-ctk kvarnN` silently stores the plain fallback type instead
 # (`kv_cache_common.KVARN_FALLBACK`). llama-model.cpp branches to these caches
-# before the `params.kvarn.type != DISABLED` test that everything else goes
-# through: `llama_kv_cache_dsa` (deepseek32 / glm-dsa / hyv4 / hy_v4) has no KVarN
-# parameter at all and builds both its children as plain `llama_kv_cache`,
-# `llama_kv_cache_dsv4` passes `llama_kvarn_default_params()` (DISABLED) to its raw
-# cache and nothing to its compressed ones, and `llama_memory_idx_iswa` (the two
-# Hy4-Flash branches) takes only `type_k` / `type_v`. `deepseek41` shares that
-# same `LLM_ARCH_DEEPSEEK4` case in `create_memory` (its loader is
-# `src/models/deepseek41.cpp`), and -- unlike dsa -- its 512/128 head dims would
-# pass the KVarN head-dim test, so without this entry the kvarn rows below would
-# be sized as if they were real. `hy_v4_flash` is masked twice over: its 576-dim
-# latent fails the head-dim test as well, and the arch does not exist in the
-# KVarN fork at all (`-ctk kvarnN` and this model cannot be combined today).
-# `ernie5_5` shares the DeepSeek-V4 cache class (see `_DSV4_HYBRID_FULL`), so it
-# is absent from the KVarN fork for the same reason as `deepseek4`, and its 704-dim
-# base row would fail the head-dim test even if it did not.
+# before the `params.kvarn.type != DISABLED` test everything else goes through:
+# `llama_kv_cache_dsa` (deepseek32 / glm-dsa / hyv4 / hy_v4) has no KVarN
+# parameter at all, `llama_kv_cache_dsv4` passes `llama_kvarn_default_params()`
+# (DISABLED) to its raw cache and nothing to its compressed ones, and
+# `llama_memory_idx_iswa` takes only `type_k` / `type_v`. `deepseek41` shares the
+# `LLM_ARCH_DEEPSEEK4` case in `create_memory`, and unlike dsa its 512/128 head
+# dims would pass the KVarN head-dim test. `hy_v4_flash` is masked twice: its
+# 576-dim latent fails the head-dim test too, and the arch does not exist in the
+# KVarN fork at all. `ernie5_5` shares the DSV4 cache class (`_DSV4_HYBRID_FULL`).
 _ARCH_NO_KVARN = {
     "deepseek32",
     "deepseek4",
@@ -862,13 +762,10 @@ _ARCH_NO_KVARN = {
 # Architectures that can only ever run an exact (f16 / bf16) KV cache: their graph
 # asserts an unquantized K and aborts rather than falling back --
 # `GGML_ASSERT(!ggml_is_quantized(k->type))` in
-# `llama_model_ernie5_5::graph::build_mla_out`. It is hit while the `llama_context`
-# ctor calls `sched_reserve()` to build its worst-case graph, i.e. before the first
-# token, so a `-ctk qN_0 -ctv qN_0` run aborts at startup. A lone `-ctk qN_0` never
-# gets that far: `-ctv` keeps its own f16 default and `llama_init_from_model`
-# refuses the mismatch first ("does not support different K and V cache types").
-# Sizing a quantized cache is sizing a run that cannot exist, and only the exact
-# type is reported (`KV_EXACT_QUANTS`).
+# `llama_model_ernie5_5::graph::build_mla_out`, hit while `sched_reserve()` builds
+# the worst-case graph, before the first token. A lone `-ctk qN_0` never gets that
+# far: `-ctv` keeps its own f16 default and `llama_init_from_model` refuses the
+# mismatch first. Only the exact type is reported (`KV_EXACT_QUANTS`).
 _ARCH_EXACT_KV = {"ernie5_5"}
 
 # DeepSeek-V4 hybrids that keep their `compress_ratios == 0` blocks in a
@@ -878,18 +775,15 @@ _ARCH_EXACT_KV = {"ernie5_5"}
 # 128-token window, and `is_swa_impl[il]` comes straight from the ratio. Its
 # loader accepts no ratio but 0 and 128.
 #
-# Two consequences ModelKV cannot express with one key/value dim pair, so the
-# hybrid gets both halves sized separately:
-#
-#   * the base row is NOT `attention.key_length`. That key here is only the MQA
-#     projection's output (`kv_lora_rank + n_rot` = 576); the loader overwrites
-#     `n_embd_head_k_full` with `kv_lora_rank + n_rot + indexer.key_length` (704)
-#     because the DSA indexer key is appended to the same row and read back as a
-#     tail view. V is a view of the row's latent prefix, so `value_length` stays 0.
-#   * the HCA layers cache 512-dim rows (`n_embd_head_k_swa`), not 704. Pricing
-#     them at the base width -- what one shared `key_dim` forces -- is wrong twice
-#     over, so they are reported entirely as compressed groups instead of as
-#     ModelKV's sliding-window group.
+# ModelKV cannot express both halves with one key/value dim pair, so each is sized
+# separately:
+#   * the base row is NOT `attention.key_length`, which here is only the MQA
+#     projection's output (`kv_lora_rank + n_rot` = 576). The loader overwrites
+#     `n_embd_head_k_full` with `kv_lora_rank + n_rot + indexer.key_length` (704):
+#     the DSA indexer key is appended to the same row and read back as a tail
+#     view. V is a view of the row's latent prefix, so `value_length` stays 0.
+#   * the HCA layers cache 512-dim rows (`n_embd_head_k_swa`), not 704, so they
+#     are reported entirely as compressed groups.
 _DSV4_HYBRID_FULL = {"ernie5_5"}
 
 # llama.cpp's default `-ub`, which the raw cache adds to its window when it sizes
@@ -899,9 +793,8 @@ _DSV4_RAW_WINDOW_UBATCH = 512
 # DeepSeek-V4 compressed caches, mirroring llama-kv-cache-dsv4.cpp: the only two
 # `attention.compress_ratios` values the loader accepts (0 = no compressed cache
 # on that layer), the 256-cell padding every compressed cache gets, and each
-# cache's compressor ring state (`state_size` rows of two f32 tensors, kv+score,
-# of `n_embd_state` each, per layer). CSA layers additionally drive the
-# lightning-indexer (LID) cache, which shares their ratio at the indexer head dim.
+# cache's compressor ring state. CSA layers additionally drive the
+# lightning-indexer (LID) cache, at the indexer head dim.
 _DSV4_CSA_RATIO = 4
 _DSV4_HCA_RATIO = 128
 _DSV4_COMP_PAD = 256
@@ -910,12 +803,11 @@ _DSV4_STATE_BPW = 32.0  # compressor state is f32 regardless of the cache quant
 
 # KV-cache configurations reported on: (symmetric K/V cache quant, beellama
 # --kv-tail-tokens). Bits-per-element come from kv_cache_common.BPW, which folds
-# in each format's block/tile overhead (so kvarn4 is 4.375 bpw, not a flat 4)
-# and is shared with the KLD sweep tooling. The tails pair each quant with the
+# in each format's block/tile overhead. The tails pair each quant with the
 # exact-tail size that makes it usable in practice: the lossier the body, the
-# longer the f16 tail needed to hold recent tokens exactly. The plain ggml
-# quants carry no tail: they are the tail-less reference each kvarn body is
-# measured against.
+# longer the f16 tail needed to hold recent tokens exactly. The plain ggml quants
+# carry no tail; they are the tail-less reference each kvarn body is measured
+# against.
 #
 # Read through `_kv_quants`, never directly: a model whose head dims KVarN cannot
 # quantize gets the plain fallback types instead.
@@ -942,20 +834,16 @@ def _kv_quants(spec, arch=None):
     """The (quant, tail) pairs to report on for `spec`.
 
     `KV_QUANTS` verbatim for a model KVarN can quantize. Otherwise -- head dims
-    outside `kv_cache_common.KVARN_HEAD_DIMS`, e.g. every 64-dim-head LFM2 --
-    each `kvarnN` is *replaced* by the plain `qN_0` type the CLI pairs it with.
-    Not merely relabelled as `_effective_quant` does: there the run starts and
-    silently stores the fallback, whereas here llama-server refuses to start at
-    all (`fail_if_unsupported`), so a kvarn row would size a run that cannot
-    exist. The tails are unaffected -- `--kv-tail-tokens` is independent of KVarN.
+    outside `kv_cache_common.KVARN_HEAD_DIMS` -- each `kvarnN` is *replaced* by
+    the plain `qN_0` type the CLI pairs it with. Not merely relabelled as
+    `_effective_quant` does: there the run starts and silently stores the
+    fallback, whereas here llama-server refuses to start at all
+    (`fail_if_unsupported`), so a kvarn row would size a run that cannot exist.
+    The tails are unaffected -- `--kv-tail-tokens` is independent of KVarN.
 
-    `KV_EXACT_QUANTS` alone for `_ARCH_EXACT_KV`: such a model asserts an
-    unquantized K in its graph, so every quantized row would size a run that
-    aborts while the context is created (`sched_reserve`), before the first token.
-
-    Deduplicated, because a fallback `kvarn5 -> q5_0` then sizes the same
-    allocation as the plain `q5_0` row: two rows for one allocation read as two
-    measurements.
+    `KV_EXACT_QUANTS` alone for `_ARCH_EXACT_KV`, whose graph asserts an
+    unquantized K. Deduplicated, because a fallback `kvarn5 -> q5_0` sizes the
+    same allocation as the plain `q5_0` row.
     """
     if arch in _ARCH_EXACT_KV:
         return KV_EXACT_QUANTS
@@ -983,7 +871,7 @@ def _effective_quant(quant, arch):
 
     Identity everywhere except the `_ARCH_NO_KVARN` architectures, whose caches
     never see the KVarN params: there `-ctk kvarnN` falls through to the plain
-    `qN_0` type the CLI pairs it with, which is a slightly *wider* body.
+    `qN_0` type the CLI pairs it with.
     """
     if arch in _ARCH_NO_KVARN:
         return KVARN_FALLBACK.get(quant, quant)
@@ -996,12 +884,9 @@ def _kv_label_width(quants):
 
 
 def _group_kv_heads(head_kv, layers):
-    """KV heads per layer for a group of layer indices.
-
-    Returns the shared count when the group is uniform (the usual case) and the
-    group average otherwise -- exact either way, because only ``layers *
-    kv_heads`` enters ModelKV's arithmetic.
-    """
+    """KV heads per layer for a group of layer indices: the shared count when the
+    group is uniform, else the group average -- exact either way, because only
+    ``layers * kv_heads`` enters ModelKV's arithmetic."""
     if not layers:
         return 0
     counts = {head_kv[il] for il in layers}
@@ -1012,10 +897,9 @@ def _group_kv_heads(head_kv, layers):
 
 # GLM-5.2's per-layer indexer flags, `glm-dsa.cpp`'s own
 # `GLM_5_2_DEFAULT_INDEXER_TYPES`: layers 0, 1 and every fourth after own an
-# indexer, 21 of the 78 trunk blocks. The loader substitutes this table when the
-# GGUF carries no `attention.indexer.types`, which GLM-5.2's does not, and fills
-# every layer before that when `context_length` is below 1M (GLM-5 / 5.1, whose
-# indexers are all full).
+# indexer. The loader substitutes this table when the GGUF carries no
+# `attention.indexer.types` (GLM-5.2's does not), and fills every layer before
+# that when `context_length` is below 1M (GLM-5 / 5.1, all indexers full).
 _GLM_5_2_DEFAULT_INDEXER_TYPES = (1, 1) + (1, 0, 0, 0) * 19
 _GLM_FULL_INDEXER_CTX = 1048576
 
@@ -1026,8 +910,7 @@ def _indexer_kpool(md, arch, n_layer):
     Most k-pool loaders read `attention.indexer.kpool` from the GGUF. `qwen4exp`
     derives it instead: QSA pools the indexer keys of blocks of `compress_ratio`
     cells, so `qwen4exp.cpp` sets `indexer_kpool` to its one shared
-    `attention.compress_ratios` value -- and refuses a checkpoint whose QSA
-    layers disagree -- leaving 0 when no layer is compressed at all.
+    `attention.compress_ratios` value, leaving 0 when no layer is compressed.
     """
     if arch == "qwen4exp":
         ratios = _norm_per_layer(md.get(f"{arch}.attention.compress_ratios"), n_layer)
@@ -1042,9 +925,7 @@ def _indexer_full_flags(md, arch, n_layer):
     Two spellings in the wild: the Hy4-preview converter writes
     `attention.indexer.is_full` (0/1 ints), upstream's loader reads
     `attention.indexer.types`. A GGUF may carry neither -- GLM-5.2 does not --
-    and then the architecture's own default table applies, exactly as in
-    `glm-dsa.cpp`; without it the indexer cache is sized on every cached layer
-    instead of the 21 that own one.
+    and then the architecture's own default table applies, as in `glm-dsa.cpp`.
     """
     for key in _INDEXER_FULL_KEYS:
         vals = _norm_per_layer(md.get(f"{arch}.{key}"), n_layer)
@@ -1065,8 +946,8 @@ class _Dsv4Hybrid(NamedTuple):
 
     ``full_dim`` is the row of the raw cache's base half, which holds every
     ``ratios == 0`` block at full context; ``swa_dim`` is the row of the
-    ``ratios != 0`` blocks, at both their window and their compressed cache;
-    ``window`` is that window in tokens. Widths in elements, K-only.
+    ``ratios != 0`` blocks, at both their window and their compressed cache.
+    Widths in elements, K-only.
     """
 
     ratios: list
@@ -1078,11 +959,8 @@ class _Dsv4Hybrid(NamedTuple):
 def _dsv4_hybrid_layout(md, arch, n_layer, key_length):
     """The `_Dsv4Hybrid` the arch's loader ends up with, or None when the GGUF
     does not describe one -- the caller then falls back to the ordinary
-    sliding-window path, which warns.
-
-    Ratios the loader refuses are reported and carried anyway: the figures below
-    then describe a build that will not start, and saying so beats sizing nothing.
-    """
+    sliding-window path, which warns. Ratios the loader refuses are reported and
+    carried anyway: saying so beats sizing nothing."""
     ratios = _norm_per_layer(md.get(f"{arch}.attention.compress_ratios"), n_layer)
     if not ratios:
         sys.stderr.write(
@@ -1129,14 +1007,12 @@ def _dsv4_hybrid_groups(md, arch, head_kv, hybrid):
 
       * `hca` -- `GGML_PAD(ceil(n_ctx / 128), 256)` compressed rows per sequence;
       * `hca raw` -- the window half of the iSWA pair, `GGML_PAD(n_swa + n_ubatch,
-        256)` rows, so context-independent at every context worth sizing (below
-        that row count the raw cache really does shrink; not modelled);
+        256)` rows, so context-independent at every context worth sizing;
       * `hca state` -- the compressor ring, `ratio` rows of two f32 tensors of
-        `n_embd_state` per layer, and `n_embd_state` is `n_embd_head_k()` -- block
-        0's width, which on this layout is the HCA width.
+        `n_embd_state` per layer, which on this layout is the HCA width.
 
-    There is no CSA cache and no separate lightning-indexer cache here: the index
-    key rides in the ratio-0 layers' row, already inside `hybrid.full_dim`.
+    There is no CSA cache and no separate lightning-indexer cache: the index key
+    rides in the ratio-0 layers' row, already inside `hybrid.full_dim`.
     """
     hca = [il for il, r in enumerate(hybrid.ratios) if r]
     if not hca:
@@ -1195,26 +1071,21 @@ def _compressed_groups(
     lightning-indexer keys in a side cache of their own instead of in the main one
     (`_ARCH_INDEXER_KV`):
 
-      * `_ARCH_INDEXER_SIDE_CACHE` (`deepseek32`, `glm-dsa`, `qwen4exp`, `hyv4`,
-        `hy_v4`, `hy_v4_flash`) -- one extra full-context cache of one row per
+      * `_ARCH_INDEXER_SIDE_CACHE` -- one extra full-context cache of one row per
         token, `head_count_kv` forced to 1 and the key head dim replaced by
-        `attention.indexer.key_length`, at the run's K/V quant and with no exact
-        tail. K-only on the MLA architectures; on `qwen4exp` a V of
-        `value_length` rides along, see `_ARCH_INDEXER_SIDE_CACHE`. The layer
-        count is every cached layer except on `_ARCH_INDEXER_FULL_ONLY`, where
-        only the indexer-owning ones are cached. A k-pool row is
-        `_INDEXER_KPOOL_ROW_SLOTS` head-size slots wide, not one.
-        `_ARCH_INDEXER_TOP_K_GATED` allocates none of it on a checkpoint that
-        disables the indexer outright.
-      * `deepseek4` -- three *compressed* caches plus compressor state, see
-        `_dsv4_compressed_groups`, and the raw token cache holds only a
-        128-token window.
-      * `deepseek41` -- shared compressed caches keyed by source layer, each one
-        row holding `[kv | index K]`, see `_dsv41_compressed_groups`; the raw
-        token cache is likewise a 128-token window, and the separate
-        lightning-indexer cache allocates nothing on this arch.
-      * `_DSV4_HYBRID_FULL` (`ernie5_5`) -- the compressed half only, see
-        `_dsv4_hybrid_groups`; its ratio-0 layers are ModelKV's full-attention
+        `attention.indexer.key_length`, at the run's K/V quant, no exact tail.
+        K-only on the MLA architectures; on `qwen4exp` a V of `value_length` rides
+        along. The layer count is every cached layer except on
+        `_ARCH_INDEXER_FULL_ONLY`. A k-pool row is `_INDEXER_KPOOL_ROW_SLOTS`
+        head-size slots wide, not one. `_ARCH_INDEXER_TOP_K_GATED` allocates none
+        of it on a checkpoint that disables the indexer outright.
+      * `deepseek4` -- three *compressed* caches plus compressor state
+        (`_dsv4_compressed_groups`); the raw token cache is a 128-token window.
+      * `deepseek41` -- shared compressed caches keyed by source layer, each row
+        holding `[kv | index K]` (`_dsv41_compressed_groups`); the raw token cache
+        is likewise a 128-token window.
+      * `_DSV4_HYBRID_FULL` (`ernie5_5`) -- the compressed half only
+        (`_dsv4_hybrid_groups`); its ratio-0 layers are ModelKV's full-attention
         group, at the row width `hybrid.full_dim` supplies.
     """
     if arch in _DSV4_HYBRID_FULL:
@@ -1230,9 +1101,8 @@ def _compressed_groups(
         return ()
 
     # `create_memory` builds the side cache only where the checkpoint keeps an
-    # indexer at all: `indexer_top_k == 0` means no sparse attention, and the two
-    # gated architectures then get a plain iSWA pair with nothing beside it. The
-    # key is optional in their loaders and defaults to 0, so its absence means 0.
+    # indexer at all: `indexer_top_k == 0` means no sparse attention. The key is
+    # optional in those loaders and defaults to 0, so its absence means 0.
     if arch in _ARCH_INDEXER_TOP_K_GATED and not md.get(
         f"{arch}.attention.indexer.top_k"
     ):
@@ -1245,9 +1115,9 @@ def _compressed_groups(
             "lightning-indexer key cache is not counted below.\n"
         )
         return ()
-    # `_ARCH_INDEXER_FULL_ONLY` filters the indexer cache down to the layers
-    # that own one; the rest allocate it on every cached layer whether or not
-    # the graph ever touches it (hyv4, whose patched build passes no filter).
+    # `_ARCH_INDEXER_FULL_ONLY` filters the indexer cache down to the layers that
+    # own one; the rest allocate it on every cached layer whether or not the
+    # graph ever touches it (hyv4, whose patched build passes no filter).
     n_idx = len(cached)
     if arch in _ARCH_INDEXER_FULL_ONLY:
         full = _indexer_full_flags(md, arch, n_main)
@@ -1258,8 +1128,7 @@ def _compressed_groups(
             n_idx = sum(1 for il in cached if il < len(full) and full[il])
 
     # A k-pool row holds the raw key plus the side tensors of the pool, folded by
-    # `indexer_kpool_row` (see `_INDEXER_KPOOL_ROW_SLOTS`); every other side cache
-    # here holds one head-size slot.
+    # `indexer_kpool_row`; every other side cache holds one head-size slot.
     row_slots = (
         _INDEXER_KPOOL_ROW_SLOTS.get(arch, _INDEXER_KPOOL_ROW_DEFAULT)
         if _indexer_kpool(md, arch, n_layer)
@@ -1270,8 +1139,7 @@ def _compressed_groups(
             # Named after llama.cpp's own tensor tag for the cache, so a reader
             # can grep the right file: `cache_idx_k_l*` out of
             # llama_memory_hybrid_idx, `cache_k_l*` of kv_lid out of
-            # llama_kv_cache_dsa (whose upstream name for it is the "lightning
-            # indexer", LID), and `cache_idx_k_l*` of llama_memory_idx_iswa.
+            # llama_kv_cache_dsa, `cache_idx_k_l*` of llama_memory_idx_iswa.
             "idx (k-pool)"
             if arch == "hy_v4_flash"
             else "idx (indexer)"
@@ -1292,10 +1160,10 @@ def _compressed_groups(
 def _dsv4_compressed_groups(md, arch, head_kv, key_length, n_layer):
     """DeepSeek-V4's compressed cache groups, as a tuple of CompressedKV.
 
-    DSV4's raw token cache is a 128-token sliding window -- by itself a rounding
-    error. The history lives in three compressed caches that
-    `llama_kv_cache_dsv4` allocates next to it, each a plain `llama_kv_cache` of
-    `GGML_PAD(ceil(n_ctx / ratio), 256)` K-only cells per sequence:
+    DSV4's raw token cache is a 128-token sliding window. The history lives in
+    three compressed caches that `llama_kv_cache_dsv4` allocates next to it, each
+    a plain `llama_kv_cache` of `GGML_PAD(ceil(n_ctx / ratio), 256)` K-only cells
+    per sequence:
 
       * CSA -- the `attention.compress_ratios == 4` layers, at the ordinary
         `n_embd_k_gqa` width (`attention.key_length` x `head_count_kv`);
@@ -1305,12 +1173,12 @@ def _dsv4_compressed_groups(md, arch, head_kv, key_length, n_layer):
         `attention.indexer.key_length`.
 
     Each also owns a fixed-size f32 compressor ring state, two tensors (kv and
-    score) of `n_embd_state` per layer over `state_size` rows: CSA and LID use
-    `2 x ratio` rows of `2 x head_dim`, HCA `ratio` rows of `head_dim`.
+    score) per layer: CSA and LID use `2 x ratio` rows of `2 x head_dim`, HCA
+    `ratio` rows of `head_dim`.
 
     Returns () when the metadata does not describe the compressed layout, after
-    warning -- the caller then reports the raw sliding-window cache alone, which
-    is a large *under*estimate.
+    warning -- the caller then reports the raw sliding-window cache alone, a
+    drastic underestimate.
     """
     ratios = _norm_per_layer(md.get(f"{arch}.attention.compress_ratios"), n_layer)
     indexer_dim = md.get(f"{arch}.attention.indexer.key_length")
@@ -1324,8 +1192,8 @@ def _dsv4_compressed_groups(md, arch, head_kv, key_length, n_layer):
         return ()
     unknown = sorted({r for r in ratios} - {0, _DSV4_CSA_RATIO, _DSV4_HCA_RATIO})
     if unknown:
-        # llama.cpp itself refuses to load these ("only supports compression
-        # ratios 0, 4, and 128"), so they are sized but not trusted.
+        # llama.cpp refuses to load these ("only supports compression ratios 0,
+        # 4, and 128"), so they are sized but not trusted.
         sys.stderr.write(
             f"WARNING: '{arch}' declares compression ratios {unknown}, which "
             "llama.cpp does not support; sizing them as ordinary compressed "
@@ -1404,47 +1272,32 @@ def _dsv4_compressed_groups(md, arch, head_kv, key_length, n_layer):
 def _dsv41_compressed_groups(md, arch, tensors, head_kv, key_length, n_layer):
     """DeepSeek-V4.1-Flash's shared compressed caches, as a tuple of CompressedKV.
 
-    CSA2 ("compressed sparse attention 2", the tech report's name) inverts
-    DeepSeek-V4's layout: instead of every compressed layer keeping its own
-    cache, exactly the layers named in `attention.kv_source_layers` (the 4
-    blocks that carry an `attn_compressor_kv` tensor -- layers 2, 8, 14 at ratio
-    2 and layer 20 at ratio 1 on DeepSeek-V4.1-Flash-1017; DeepSeek's config
-    calls them `kv_source_layers`) pool their attention into latents that
-    *every* ratio-carrying layer then attends -- "layers sharing a ratio also
-    share one compressed KV, produced by their source layer"
-    (`inference/model.py`). A non-source layer with `compress_ratios[il] = 2`
-    allocates nothing; it reads its source's cache.
+    CSA2 ("compressed sparse attention 2") inverts DeepSeek-V4's layout: instead
+    of every compressed layer keeping its own cache, exactly the layers named in
+    `attention.kv_source_layers` (the blocks that carry an `attn_compressor_kv`
+    tensor) pool their attention into latents that *every* ratio-carrying layer
+    then attends -- "layers sharing a ratio also share one compressed KV,
+    produced by their source layer" (`inference/model.py`). A non-source layer
+    with `compress_ratios[il] = 2` allocates nothing; it reads its source's cache.
 
     The lightning-indexer keys are not a second cache: the V4.1 branch of
     `llama_kv_cache_dsv4` fills the compressed caches' `n_head_kv_arr` with 1 and
     replaces their head dim with `n_embd_head_k + indexer_head_size` (512 + 128
     = 640), so **one row holds `[kv | index K]`**, K-only like everything else
-    here (`dsv4_make_k_only`). The separate lightning-indexer cache `kv_lid` and
-    its `lid` ring are filtered out for V4.1 (`filter_lid` is V4-only), which
-    matches the tensor table: `indexer.attn_k`/`indexer.k_norm` exist only on the
-    KV-source layers, and the bare `indexer.proj`/`attn_q_b` layers -- including
-    the extra `attention.indexer.source_layers` (24, 28, 32, 36) -- reuse those
-    rows and allocate nothing of their own.
+    here (`dsv4_make_k_only`). The separate `kv_lid` cache and its `lid` ring are
+    filtered out for V4.1 (`filter_lid` is V4-only), which matches the tensor
+    table: `indexer.attn_k`/`indexer.k_norm` exist only on the KV-source layers.
 
     So the compressed history is one 640-wide cache per source layer, at that
     layer's own ratio and tail-less, padded like every other DSV4 compressed
-    cache (`GGML_PAD(ceil(n_ctx / ratio), 256)`):
-
-        3 x pad(ceil(n_ctx/2), 256) + pad(n_ctx, 256) rows of 640
-
-    which reproduces DeepSeek's published 890 bytes/token global KV at fp4
-    (E2M1 payload + one E4M3 scale per 16 channels across the 512-wide latents =
-    288 B, one E8M0 per 32 across the 128-wide index keys = 68 B) exactly:
-    3 x (356/2) + 356 = 890.
-
-    Each ratio additionally owns a context-independent compressor ring --
+    cache. Each ratio additionally owns a context-independent compressor ring --
     `kv_state` + `score_state`, `ratio` rows of `key_length` f32 per layer per
     sequence: the V4.1 branch sets both `csa_state_size` and HCA's `state_size`
     to the ratio, so the ratio-1 source gets a 1-row ring rather than none.
 
     Returns () with a warning when neither the metadata nor the tensors name a
-    source (a GGUF converted from metadata only) -- the caller then reports the
-    raw sliding-window cache alone, a drastic underestimate.
+    source -- the caller then reports the raw sliding-window cache alone, a
+    drastic underestimate.
     """
     ratios = _norm_per_layer(md.get(f"{arch}.attention.compress_ratios"), n_layer)
     if ratios is None:
@@ -1456,11 +1309,11 @@ def _dsv41_compressed_groups(md, arch, tensors, head_kv, key_length, n_layer):
         )
         return ()
 
-    # Which layers own a cache: `attention.kv_source_layers`, the array
-    # llama.cpp's own loader reads into `hparams.dsv41_kv_src` -- a list of layer
-    # ids, not a per-layer array, so deliberately not `_norm_per_layer`. A GGUF
-    # that leaves it out is located from the tensor table instead, which marks
-    # the same layers with `attn_compressor_kv`.
+    # Which layers own a cache: `attention.kv_source_layers`, the list of layer
+    # ids llama.cpp's loader reads into `hparams.dsv41_kv_src` -- not a per-layer
+    # array, so deliberately not `_norm_per_layer`. A GGUF that leaves it out is
+    # located from the tensor table, which marks the same layers with
+    # `attn_compressor_kv`.
     kv_src = md.get(f"{arch}.attention.kv_source_layers")
     if isinstance(kv_src, list) and kv_src:
         owners = [int(il) for il in kv_src]
@@ -1529,18 +1382,12 @@ def _model_kv_from_metadata(md, tensors=None):
     """KV-cache geometry derived from GGUF hparams, as a ModelKV.
 
     Handles fused QKV (no separate attn_k/attn_v tensors), per-layer GQA
-    (`head_count_kv` as an array), distinct key/value head dims, and
-    sliding-window attention. Layers whose `head_count_kv` is 0 -- the conv /
-    recurrent blocks of a hybrid model -- hold no KV cache and are counted in
-    neither group, per the ModelKV contract. Layer counts stay *physical*: a
-    looped / recursive architecture is expanded by ModelKV via `n_loops` (see
-    `_n_loops`), never here. `tensors` feeds the source-layer detection of
-    `_dsv41_compressed_groups`.
-
-    MLA models are handled here too: `attention.key_length` is already the
-    cached latent width (kv_lora_rank + rope), and llama.cpp allocates no V
-    cache for them at all, so the V side is zeroed. See the `is_mla` block
-    below.
+    (`head_count_kv` as an array), distinct key/value head dims, sliding-window
+    attention and MLA. Layers whose `head_count_kv` is 0 -- the conv / recurrent
+    blocks of a hybrid -- hold no KV cache and are counted in neither group.
+    Layer counts stay *physical*: a looped architecture is expanded by ModelKV
+    via `n_loops` (`_n_loops`), never here. `tensors` feeds the source-layer
+    detection of `_dsv41_compressed_groups`.
 
     Returns (spec, info) or None if the metadata is insufficient.
     """
@@ -1554,12 +1401,11 @@ def _model_kv_from_metadata(md, tensors=None):
     n_layer = g("block_count")
     if not n_layer:
         return None
-    # The last `nextn_predict_layers` blocks are NextN/MTP heads, which sit past
-    # `hparams.n_layer() = n_layer_all - n_layer_nextn` (llama-hparams.cpp).
-    # That boundary does NOT keep them out of the attention cache in general:
+    # The last `nextn_predict_layers` blocks are NextN/MTP heads, past
+    # `hparams.n_layer() = n_layer_all - n_layer_nextn` (llama-hparams.cpp). That
+    # boundary does NOT keep them out of the attention cache in general:
     # `llama_kv_cache` loops over `n_layer_all` and only `_ARCH_MTP_NO_CACHE`
-    # filters them out (llama-model.cpp). It does bound the *recurrent* state,
-    # which `llama_memory_recurrent` allocates over `n_layer()`, and `is_recr` /
+    # filters them out. It does bound the *recurrent* state, and `is_recr` /
     # `set_swa_pattern` are both false past it. (gemma4-assistant is an MTP-only
     # draft model with `n_layer_nextn == n_layer_all`; the guard keeps `n_main`
     # at the block count rather than zero.)
@@ -1584,9 +1430,8 @@ def _model_kv_from_metadata(md, tensors=None):
 
     # MLA (DeepSeek-V2+, Kimi, GLM-DSA): only the compressed latent is cached.
     # `llama_hparams::is_mla()` is "both MLA head dims present and non-zero",
-    # and llama-kv-cache.cpp then allocates K only (`has_v = !is_mla`). The K
-    # width is the ordinary `n_embd_head_k * n_head_kv` -- for these GGUFs
-    # `attention.key_length` is already kv_lora_rank + rope, and
+    # and llama-kv-cache.cpp then allocates K only (`has_v = !is_mla`). For these
+    # GGUFs `attention.key_length` is already kv_lora_rank + rope, and
     # `key_length_mla` / `value_length_mla` are the inner per-head dims used by
     # the attention math, never by the cache. `attention.value_length` is dead
     # weight here (Kimi-K3 ships a nonsensical 74) and must NOT be counted.
@@ -1616,11 +1461,9 @@ def _model_kv_from_metadata(md, tensors=None):
         return None
 
     # A hybrid's recurrent blocks cache nothing. Most GGUFs say so by zeroing
-    # `head_count_kv` on them, which needs no help; the Qwen3.5/3.6 family
-    # instead ships a scalar `head_count_kv` plus a stride, so fold that back
-    # into the same per-layer form and let one rule ("kv heads == 0 => no
-    # cache") drive everything downstream. NextN/MTP blocks are dense attention
-    # and never recurrent, matching `is_recr_impl[il] = il < n_layer() && ...`.
+    # `head_count_kv`; the Qwen3.5/3.6 family ships a scalar `head_count_kv` plus
+    # a stride, so fold that into the same per-layer form and let one rule ("kv
+    # heads == 0 => no cache") drive everything downstream.
     recr_flags = _recurrent_flags(md, arch, n_layer)
     if recr_flags:
         recr_flags = [f and il < n_main for il, f in enumerate(recr_flags)]
@@ -1636,17 +1479,17 @@ def _model_kv_from_metadata(md, tensors=None):
     swa_flags = None
     if hybrid is not None:
         # The ratio says which layers are the sliding-window half of the raw
-        # cache, and those layers get no token-rate group at all (see
-        # `_dsv4_hybrid_groups`), so neither the pattern table nor the head-dim
+        # cache, and those get no token-rate group at all
+        # (`_dsv4_hybrid_groups`), so neither the pattern table nor the head-dim
         # mismatch warning below applies to them.
         swa_flags = [bool(r) for r in hybrid.ratios]
     elif swa and arch not in _DSV4_HYBRID_FULL:
         # A hybrid of that family whose ratios could not be read is left out on
-        # purpose: `_dsv4_hybrid_layout` has just said so in terms of what this
-        # model really caches, and "add it to _ARCH_SWA_PATTERN" is advice no
-        # pattern could follow for a layout driven by per-layer ratios.
-        # The GGUF pattern key overrides only the period; the phase, and the
-        # period itself when the key is absent, come from the arch's loader.
+        # purpose: `_dsv4_hybrid_layout` has already warned in terms of what this
+        # model really caches, and no `_ARCH_SWA_PATTERN` entry could follow a
+        # layout driven by per-layer ratios. The GGUF pattern key overrides only
+        # the period; the phase, and the period itself when the key is absent,
+        # come from the arch's loader.
         period, dense_first = _ARCH_SWA_PATTERN.get(arch, (None, False))
         pattern = g("attention.sliding_window_pattern")
         swa_flags = _swa_flags(
@@ -1676,10 +1519,7 @@ def _model_kv_from_metadata(md, tensors=None):
             )
 
     # Groups are split over the *physical* blocks; the loop expansion is
-    # ModelKV's job (`n_loops`). Tiling the per-layer arrays here as the arch
-    # loader does would be equivalent -- tiling preserves both the per-group
-    # layer ratio and the `_group_kv_heads` average -- but it would put the
-    # multiplication in this script instead of in the shared model.
+    # ModelKV's job (`n_loops`).
     cached = [il for il in range(n_layer) if head_kv[il]]
     swa_layers = [il for il in cached if swa_flags and swa_flags[il]]
     swa_set = set(swa_layers)
@@ -1689,9 +1529,9 @@ def _model_kv_from_metadata(md, tensors=None):
         # here would charge it the full-context row width a second time.
         swa_layers = []
 
-    # Side caches allocated *in addition* to the token cache above; () for all
-    # but the sparse-attention architectures. `tensors` is the fallback source
-    # locator for a deepseek41 whose GGUF omits attention.kv_source_layers.
+    # Side caches allocated *in addition* to the token cache above; `tensors` is
+    # the fallback source locator for a deepseek41 whose GGUF omits
+    # attention.kv_source_layers.
     compressed = _compressed_groups(
         md,
         arch,
@@ -1706,9 +1546,9 @@ def _model_kv_from_metadata(md, tensors=None):
     )
 
     # A hybrid's recurrent blocks are not free: each holds a per-sequence f32
-    # state buffer, allocated out of the same "context" pool as the KV cache and
-    # reported in llama.cpp's memory breakdown alongside it. `n_layer - cached`
-    # would not do: on an `_ARCH_MTP_NO_CACHE` arch an MTP block is neither.
+    # state buffer, allocated out of the same "context" pool as the KV cache.
+    # `n_layer - cached` would not do: on an `_ARCH_MTP_NO_CACHE` arch an MTP
+    # block is neither.
     if recr_flags:
         recr_layers = [il for il in range(n_layer) if recr_flags[il]]
     else:  # recurrence marked by zeroing head_count_kv, within `n_layer()`
@@ -1753,10 +1593,8 @@ def _model_kv_from_metadata(md, tensors=None):
         # Hybrid: the remaining layers are conv / recurrent / linear-attention
         # blocks that keep a fixed-size state instead of a KV cache.
         attn_kind += f" ({n_recr} recurrent)"
-    # What the layer counts below deliberately do not add up to: on the
-    # `compress_ratios` hybrid the rest of the model's layers are in the
-    # compressed groups, not in `n_attn_layers`, and the layout line has to say
-    # where they went.
+    # On the `compress_ratios` hybrid the rest of the model's layers are in the
+    # compressed groups, not in `n_attn_layers`; the layout line says where.
     layout_extra = None
     if hybrid is not None:
         n_hca = sum(1 for r in hybrid.ratios if r)
@@ -1765,16 +1603,13 @@ def _model_kv_from_metadata(md, tensors=None):
             f"({hybrid.swa_dim} dims) + a {hybrid.window}-token raw window"
         )
     # Layer counts for display come back out of the spec, so they carry the loop
-    # expansion without this script ever multiplying anything. The *physical*
-    # count and the schedule are only for display: a `sensenova_loop` GGUF already
-    # counts one block per visit, so nothing here is multiplied.
+    # expansion without this script ever multiplying anything.
     info = {
         "attn_kind": attn_kind,
         "loop": _loop_schedule(md),
-        # How many blocks one forward pass executes. `block_count` is already
-        # expanded for an aliased plan (`sensenova_loop`, where the visit count is
-        # the layer count) and has to be multiplied for a repeated-pass one
-        # (`nanbeige`); the MTP head is never part of the trunk's pass.
+        # `block_count` is already expanded for an aliased plan (`sensenova_loop`)
+        # and has to be multiplied for a repeated-pass one (`nanbeige`); the MTP
+        # head is never part of the trunk's pass.
         "n_visits": n_blocks * n_loops - n_nextn,
         "n_attn_layers": spec.full_attn_layers_all + spec.sliding_window_layers_all,
         "n_full_layers": spec.full_attn_layers_all,
@@ -1783,8 +1618,7 @@ def _model_kv_from_metadata(md, tensors=None):
         "layout_extra": layout_extra,
         "n_blocks": n_blocks,
         "n_recr_layers": n_recr,
-        # Only the MTP blocks actually kept out of the main cache are worth
-        # calling out; elsewhere they are already inside `n_attn_layers`.
+        # Only the MTP blocks kept out of the main cache are worth calling out.
         "n_nextn_excluded": n_nextn if arch in _ARCH_MTP_NO_CACHE else 0,
         "n_loops": n_loops,
         "source": "metadata",
@@ -1798,21 +1632,14 @@ def _model_kv_from_metadata(md, tensors=None):
 
 def _model_kv_from_tensors(tensors, n_loops=1):
     """Fallback: derive the KV geometry from per-layer tensor shapes when the
-    hparams are missing. Handles separate attn_k/attn_v tensors and MLA
-    (attn_kv_a_mqa); no SWA awareness. `n_loops` > 1 scales the result for a
-    looped transformer, whose tensors describe only one pass (see `_n_loops`).
-    Returns (spec, info); the geometry is empty (zero bytes at any context) if
-    no KV tensors are found.
+    hparams are missing; no SWA awareness. `n_loops` > 1 scales the result for a
+    looped transformer, whose tensors describe only one pass (`_n_loops`).
+    Returns (spec, info); the geometry is empty if no KV tensors are found.
 
-    * MLA (attn_kv_a_mqa present) -- one compressed latent is cached per layer
-      and llama.cpp allocates no V cache (`has_v = !is_mla`):
-          k_width += dims[1] of blk.N.attn_kv_a_mqa.weight  (kv_lora_rank + rope)
-      MLA is checked FIRST: a hybrid MLA model (e.g. Kimi-K3) also carries
-      attn_k/attn_v, but on its linear-attention layers, which cache nothing.
-    * Standard attention -- K and V are separate tensors; sum their output
-      widths over all layers (no extra x2):
-          k_width += dims[1] of blk.N.attn_k.weight   (n_embd_k_gqa)
-          v_width += dims[1] of blk.N.attn_v.weight   (n_embd_v_gqa)
+    MLA (`attn_kv_a_mqa` present) is checked FIRST: one compressed latent is
+    cached per layer and llama.cpp allocates no V cache (`has_v = !is_mla`), and
+    a hybrid MLA model (Kimi-K3) also carries attn_k/attn_v -- but on its
+    linear-attention layers, which cache nothing.
     """
     mla = [d for n, d, _ in tensors if len(d) >= 2 and _RE_MLA.match(n)]
     if mla:
@@ -1831,11 +1658,9 @@ def _model_kv_from_tensors(tensors, n_loops=1):
             1 for n, d, _ in tensors if len(d) >= 2 and _RE_ATTN_K.match(n)
         )
 
-    # Tensor shapes only recover the per-model totals, not the per-layer
-    # `layers x heads x dim` factorisation, so fold both into the dims of a
-    # single notional one-KV-head layer: ModelKV only ever uses the product.
-    # `n_loops` then scales that one notional layer, which is exactly right --
-    # the tensors describe a single pass over the blocks.
+    # Tensor shapes recover the per-model totals, not the `layers x heads x dim`
+    # factorisation, so fold both into the dims of a single notional one-KV-head
+    # layer: ModelKV only ever uses the product.
     spec = ModelKV(
         full_attn_layers=1,
         full_attn_kv_heads=1,
@@ -1848,8 +1673,8 @@ def _model_kv_from_tensors(tensors, n_loops=1):
     )
     info = {
         "attn_kind": attn_kind,
-        # Display only, and the one count the spec cannot supply: its layer field
-        # is the notional 1 above, so `full_attn_layers_all` is just `n_loops`.
+        # The one count the spec cannot supply: its layer field is the notional
+        # 1 above, so `full_attn_layers_all` is just `n_loops`.
         "n_attn_layers": n_attn_layers * n_loops,
         "n_blocks": n_attn_layers,
         "n_loops": n_loops,
@@ -1862,20 +1687,12 @@ def _model_kv_from_tensors(tensors, n_loops=1):
 def estimate_context_vram(tensors, metadata, n_ctx=262144):
     """Educated guess of the non-weight VRAM llama.cpp needs.
 
-    Returns (kv_by_quant, overhead_bytes, info_dict).
-
-    kv_by_quant is a dict {label: bytes}, keyed by `_kv_label`, with one entry
-    per `_kv_quants` (quant, tail) pair. The cache geometry is derived from GGUF
-    hparams when available (`_model_kv_from_metadata`), which reflects fused
-    QKV, per-layer GQA, distinct K/V head dims, and sliding-window attention.
-    For MLA models, or when the hparams are missing, it falls back to per-layer
-    tensor shapes (`_model_kv_from_tensors`). Either way the bytes are computed
-    by kv_cache_common.ModelKV -- the same model the KLD report's
-    "Context (MiB)" column uses -- for KV_N_PARALLEL sequences.
-
-    Overhead is the fixed CUDA context plus the logits/output buffer
-    (n_vocab * 4 bytes for one decoded token) -- neither scales with context
-    length or KV quantization.
+    Returns (kv_by_quant, overhead_bytes, info_dict). `kv_by_quant` is
+    {label: bytes}, keyed by `_kv_label`, one entry per `_kv_quants` pair; the
+    bytes come from kv_cache_common.ModelKV for KV_N_PARALLEL sequences -- the
+    same model the KLD report's "Context (MiB)" column uses. Overhead is the
+    fixed CUDA context plus the logits/output buffer (n_vocab * 4 bytes for one
+    decoded token); neither scales with context length or KV quantization.
     """
     n_vocab = 0
     for name, dims, _ in tensors:
@@ -1889,10 +1706,8 @@ def estimate_context_vram(tensors, metadata, n_ctx=262144):
                 break
 
     # hparams first -- `n_embd_k_gqa(il) = key_length * head_count_kv(il)` is
-    # llama.cpp's own formula, and it is the only source that knows which layers
-    # of a hybrid hold a KV cache at all (head_count_kv == 0 marks the conv /
-    # recurrent / linear-attention blocks). Tensor shapes are the fallback for
-    # GGUFs whose hparams are missing.
+    # llama.cpp's own formula, and the only source that knows which layers of a
+    # hybrid hold a KV cache at all. Tensor shapes are the fallback.
     arch = metadata.get("general.architecture")
     result = _model_kv_from_metadata(metadata, tensors)
     if result is None:
@@ -1902,8 +1717,8 @@ def estimate_context_vram(tensors, metadata, n_ctx=262144):
     info["kv_exact_only"] = arch in _ARCH_EXACT_KV
     quant_bpw = {q: resolve_bpw(_effective_quant(q, arch)) for q, _ in kv_quants}
     # A KVarN cache also allocates an f16 staging ring, which bpw cannot express;
-    # `_effective_quant` is what decides, since an `_ARCH_NO_KVARN` run stores the
-    # plain fallback type and allocates no ring.
+    # `_effective_quant` decides, since an `_ARCH_NO_KVARN` run stores the plain
+    # fallback type and allocates no ring.
     quant_kvarn = {
         q: _effective_quant(q, arch).startswith("kvarn") for q, _ in kv_quants
     }
@@ -1916,14 +1731,12 @@ def estimate_context_vram(tensors, metadata, n_ctx=262144):
         for q, tail in kv_quants
     }
 
-    # Lightning-indexer key cache (MiniMax-M3 MSA, llama.cpp PR #24908).
-    # Block-sparse attention stores one extra key per token per indexer layer -- a
-    # single MQA head of `indexer.key_length` dims, kept in f32 *alongside* the
-    # full K/V cache (`n_embd_k_idx` in llama-kv-cache.cpp). Sparsity cuts
-    # attention compute (a constant top-k blocks per query), not cache size, so
-    # this is purely additive. Only the `_ARCH_INDEXER_KV` architectures store
-    # their indexer keys this way; DeepSeek-V4 puts them in a compressed cache of
-    # their own, already counted as a `spec.compressed` group above.
+    # Lightning-indexer key cache (MiniMax-M3 MSA, llama.cpp PR #24908):
+    # block-sparse attention stores one extra key per token per indexer layer, a
+    # single MQA head of `indexer.key_length` dims kept in f32 *alongside* the
+    # full K/V cache (`n_embd_k_idx` in llama-kv-cache.cpp). Sparsity cuts compute,
+    # not cache size, so this is purely additive. Only `_ARCH_INDEXER_KV`
+    # architectures store their indexer keys this way.
     idx_layers = set()
     if arch in _ARCH_INDEXER_KV:
         for name, _, _ in tensors:
@@ -1960,14 +1773,11 @@ def estimate_context_vram(tensors, metadata, n_ctx=262144):
 def _recurrent_state_caveat(spec):
     """Note for the one runtime flag that multiplies a figure below several-fold.
 
-    `llama_memory_recurrent` allocates `mem_size * (1 + n_rs_seq)` rows, not one:
-    a recurrent state cannot be rewound by replaying tokens, so rolling back a
+    `llama_memory_recurrent` allocates `mem_size * (1 + n_rs_seq)` rows: a
+    recurrent state cannot be rewound by replaying tokens, so rolling back a
     rejected draft needs a snapshot per draftable token. `n_rs_seq` is
     `--spec-draft-n-max` whenever `--spec-type` includes an MTP / EAGLE3 / DFlash
-    draft (`common_params_speculative::need_n_rs_seq`) and 0 otherwise, so the
-    KV rows are the no-speculation figure -- with this project's own `models.ini`
-    (`spec-type = draft-mtp`, `spec-draft-n-max = 4`) the real allocation is 5x
-    them.
+    draft, and 0 otherwise -- the rows below are the no-speculation figure.
     """
     grp = next((g for g in spec.compressed if g.name == "recurrent state"), None)
     if grp is None:
@@ -1989,11 +1799,8 @@ def _kv_tail_caveats(spec, n_ctx):
 
     `llama-context.cpp` clamps the sliding-window tail to the window itself
     (`kv_tail_tokens_swa = min(N, n_swa)`), so a tail above it buys exact rows on
-    the full-attention layers alone -- and every tail at or above it is the same
-    allocation on a model with no full-attention layers at all. The clamp is
-    already in the byte figures (`ModelKV._swa_tail`); what it costs is the
-    meaning of the `tN` label, which is why it is said out loud here. Skipped when
-    no reported tail reaches the clamp.
+    the full-attention layers alone. The clamp is already in the byte figures
+    (`ModelKV._swa_tail`); what it costs is the meaning of the `tN` label.
     """
     tails = [t for _, t in _kv_quants(spec) if t]
     window = min(n_ctx, spec.sliding_window_size) if spec.sliding_window_layers else 0
@@ -2003,12 +1810,10 @@ def _kv_tail_caveats(spec, n_ctx):
 
 
 def _kv_cache_breakdown(info, kv_by_quant):
-    """Human-readable, line-by-line derivation of the KV-cache figure from
-    `info` (set by `_model_kv_from_metadata` / `_model_kv_from_tensors`) and the
-    `kv_by_quant` dict. Returned as a list of indented lines for stderr.
-    Shows the elems (quant-independent) derivation once, then a per-quant table
-    of bytes for the types in `info["kv_quants"]`, split per layer group when the model
-    has more than one."""
+    """Human-readable, line-by-line derivation of the KV-cache figure from `info`
+    and `kv_by_quant`, as a list of indented lines for stderr: the elems
+    (quant-independent) derivation once, then bytes per quant, split per layer
+    group when the model has more than one."""
     spec = info["spec"]
     n_ctx = info["n_ctx"]
     # Straight from the spec, so it carries the loop expansion and cannot drift
@@ -2025,9 +1830,8 @@ def _kv_cache_breakdown(info, kv_by_quant):
         vlen = info["value_length"]
         uniform = len(set(head_kv)) == 1
         if info.get("loop") and info["loop"][3] != info["n_visits"]:
-            # Either shape gives every visit a cache layer of its own -- the
-            # weights are shared, the per-layer state is not -- so the cache is
-            # sized on the visits, not on the blocks the file stores.
+            # Either shape gives every visit a cache layer of its own, so the
+            # cache is sized on the visits, not on the blocks the file stores.
             start, end, count, n_phys = info["loop"]
             lines.append(
                 f"      looped transformer: {n_phys} physical layers executed as "
@@ -2080,8 +1884,7 @@ def _kv_cache_breakdown(info, kv_by_quant):
                 )
         for grp in spec.compressed:
             # Side caches, which for DeepSeek-V4 hold the history the 128-token
-            # window above does not. The row derivation comes out of ModelKV so
-            # it cannot drift from the bytes below.
+            # window above does not. The row derivation comes out of ModelKV.
             lines.append(
                 f"      + {grp.name}: {grp.layers * spec.n_loops} layers x"
                 f"{grp.kv_heads:g} kv-heads x ({grp.key_dim} key + "
@@ -2130,9 +1933,8 @@ def _kv_cache_breakdown(info, kv_by_quant):
             continue
         for grp in groups:
             if info.get("source") == "tensors":
-                # The tensor path recovers no per-layer factorisation (see
-                # _model_kv_from_tensors), so its notional 1 layer x 1 head
-                # would only mislead -- report the real totals instead.
+                # The tensor path recovers no per-layer factorisation, so its
+                # notional 1 layer x 1 head would only mislead.
                 geom = f"{info['n_attn_layers']} layers, {total_width} elems/token"
             else:
                 geom = (
@@ -2282,27 +2084,21 @@ def main():
     # e.g. `ffn_gate_exps`, and `.weight`/`.bias`/scale variants land together.
     # The three FFN classes are worth separating because they scale differently:
     # routed experts are the bulk that `--cpu-moe` can offload, shared experts
-    # and dense FFN fire on every token and belong in VRAM.
-    #
-    # Lazily-read tensors get a fourth class of their own, ahead of the rest.
-    # They are weights on disk that are never *resident* weights: llama.cpp
-    # registers their byte range and gathers the handful of rows a token needs
-    # straight out of the mmap (`gguf_common.ARCH_LAZY_TENSORS`). Leaving one in
-    # "everything else" would put a quarter of Qwen3.8-Flash-Next's file -- its
-    # 26.8 GiB n-gram PLE table at UD-Q4_K_XL -- into a figure the reader takes
-    # for the memory the model needs to run.
+    # and dense FFN fire on every token and belong in VRAM. Lazily-read tensors
+    # get a fourth class, since they are on disk but never *resident* weights
+    # (`gguf_common.ARCH_LAZY_TENSORS`).
     exps = vexps = shexp = ffn = other = 0
     lazy_total = 0
-    # Points per bucket, alongside the bytes, because a byte total is only a
-    # bits-per-weight figure when it is divided by the weights it covers. A row
-    # with no settled size was skipped above, so it is in neither total, and a
-    # tensor with an empty shape contributes bytes but no points.
+    # Points per bucket, alongside the bytes: a byte total is only a
+    # bits-per-weight figure when divided by the weights it covers. A row with no
+    # settled size is in neither total; a tensor with an empty shape contributes
+    # bytes but no points.
     pts = {"exps": 0, "vexps": 0, "shexp": 0, "ffn": 0, "other": 0, "lazy": 0}
     # A looped transformer executes its looped layers more than once per token
     # (`_loop_schedule`), so the weights a token traverses are more than the set
     # that must be resident. The always-on part of the loop region is summed here
-    # and multiplied by the extra passes below; routed experts are left out, as
-    # they are charged their activated share in the `all_tensors` pass instead.
+    # and multiplied by the extra passes below; routed experts are charged their
+    # activated share in the `all_tensors` pass instead.
     loop = _loop_schedule(metadata)
     loop_bytes = loop_pts = 0
     for r in rows:
@@ -2311,8 +2107,8 @@ def main():
         n_points = r[3]
         parts = r[1].split(".")
         base = parts[0]
-        # `blk.N.` is stripped from r[1], and the lazy names are stripped too
-        # (`lazy_tensor_names`), so the bare names match directly.
+        # `blk.N.` is stripped from r[1], and the lazy names too, so the bare
+        # names match directly.
         if r[1] in lazy:
             lazy_total += r[6]
             pts["lazy"] += n_points
@@ -2345,15 +2141,9 @@ def main():
 
     def weight_line(label, nbytes, note="", points=None):
         """Weight-class line: bytes in GiB and GB, then the bits per weight those
-        bytes imply over `points`, then any note.
-
-        The bpw column is this class's own `bytes * 8 / points`, which is what a
-        quant name is quoted at and what includes ik-llama's per-row scale
-        overhead (it is part of the payload, not of the block). It is a property
-        of the class, so the activated-per-token line shows its bucket's bpw too,
-        and the lazy line's is the n-gram table's own quant -- which a publisher
-        picks independently of the model's.
-        """
+        bytes imply over `points`, then any note. The bpw is the class's own
+        `bytes * 8 / points`, which is what a quant name is quoted at and what
+        includes ik-llama's per-row scale overhead."""
         bpw = f"{nbytes * 8 / points:.2f} bpw" if points else ""
         line = (
             f"  {label:<32}: {nbytes / gib:8.2f} GiB  {nbytes / gb:8.2f} GB  {bpw:>10}"
@@ -2362,14 +2152,13 @@ def main():
 
     # Size of the routed experts actually activated per token: top-k of the
     # routed experts fire (expert_used_count of expert_count), so only that
-    # fraction of each *_exps tensor is touched. This is NOT "active parameters"
-    # (the usual marketing figure), which also counts dense/shared/attn weights.
+    # fraction of each *_exps tensor is touched. This is NOT "active parameters",
+    # which also counts dense/shared/attn weights.
     arch = metadata.get("general.architecture")
     used = metadata.get(f"{arch}.expert_used_count") if arch else None
     n_experts = metadata.get(f"{arch}.expert_count") if arch else None
     # MoVA routes the V projection over its own expert pool with its own top-k;
-    # see _VALUE_EXPERTS. Charging it the FFN router's k overstates it (8/64
-    # instead of 4/64 on K2-Horizon-MoVA-36B-A4B: 1.69 GiB instead of 1.44).
+    # charging it the FFN router's k overstates it.
     v_used = metadata.get(f"{arch}.attention.value_expert_used_count") if arch else None
     v_experts = metadata.get(f"{arch}.attention.value_expert_count") if arch else None
     activated_exps = activated_vexps = 0
@@ -2463,24 +2252,21 @@ def main():
         "everything else (attn/embd/norm)", other, points=pts["other"]
     )
     resident = exps + vexps + shexp + ffn + other
-    # The second and later passes of a looped block traverse the same bytes again
-    # (`_loop_schedule`), so they add to the per-token figure without adding a
-    # single byte to the resident one. `loop` is (start, end, count, n_physical),
-    # and the note says which layers carry the repetition.
+    # The second and later passes of a looped block traverse the same bytes
+    # again, so they add to the per-token figure without adding a byte to the
+    # resident one. `loop` is (start, end, count, n_physical).
     loop_note = ""
     loop_extra = loop_extra_pts = 0
     if loop:
         loop_extra = (loop_bytes + loop_act) * (loop[2] - 1)
         loop_extra_pts = (loop_pts + loop_act_pts) * (loop[2] - 1)
         loop_note = f"({loop[1] - loop[0]}/{loop[3]} layers loop {loop[2]}x)"
-    # What a token actually touches: the routed experts its routers fire (both
-    # the FFN pool and, on a MoVA model, the value-expert pool) plus every tensor
-    # that fires on every token -- shared experts, dense FFN, attention,
-    # embeddings, norms -- plus the extra passes of a looped block, which a dense
-    # model has nothing else to show. Only known when the GGUF carries the
-    # router's top-k, or when the file declares a loop.
-    # The lazily-read n-gram table is in neither figure: it is not resident, and
-    # its per-token cost is a handful of gathered rows, not a share of its bytes.
+    # What a token actually touches: the routed experts its routers fire (the FFN
+    # pool and, on a MoVA model, the value-expert pool), every tensor that fires
+    # on every token, and the extra passes of a looped block. Known only when the
+    # GGUF carries the router's top-k, or declares a loop. The lazily-read n-gram
+    # table is in neither figure: it is not resident, and its per-token cost is a
+    # handful of gathered rows, not a share of its bytes.
     if activated_exps or activated_vexps or loop_extra:
         summary += weight_line(
             "total (activated weights)",
@@ -2511,8 +2297,8 @@ def main():
         summary += weight_line("total (model weights)", resident, points=resident_pts)
     sys.stderr.write(summary)
 
-    # Educated guess of non-weight VRAM (KV cache + fixed scratch/overhead).
-    # It needs shapes and type ids only -- never byte sizes.
+    # Educated guess of non-weight VRAM (KV cache + fixed scratch/overhead). It
+    # needs shapes and type ids only -- never byte sizes.
     kv_by_quant, overhead_bytes, info = estimate_context_vram(
         [(ts.name, ts.dims, ts.ttype) for ts in all_tensors], metadata
     )
@@ -2532,16 +2318,14 @@ def main():
         else:
             layout = f"{info['n_attn_layers']}x full @ {n_ctx // 1024}k tok"
         # A looped plan caches one layer per *visit*, so its layer counts exceed
-        # the number of weight blocks the file stores. Say so here, where the
-        # counts are read, rather than leaving the reader to reconcile them with
-        # the model's "N physical layers" figure.
+        # the number of weight blocks the file stores.
         if info.get("loop") and info["loop"][3] != info["n_visits"]:
             layout += (
                 f" (looped: {info['loop'][3]} physical layers -> "
                 f"{info['n_visits']} block visits)"
             )
-        # `6x full` alone would leave 37 of the 43 blocks unaccounted for: on the
-        # `compress_ratios` hybrid they cache compressed rows, not token rows.
+        # `6x full` alone would leave the rest of the blocks unaccounted for: on
+        # the `compress_ratios` hybrid they cache compressed rows, not token rows.
         if info.get("layout_extra"):
             layout += ", " + info["layout_extra"]
         sys.stderr.write(
@@ -2550,11 +2334,8 @@ def main():
             f"  KV cache @ {n_ctx // 1024}k tokens:\n"
         )
         # Per-quant headline, padded so the GiB/GB columns line up. `tN` is the
-        # beellama --kv-tail-tokens the quant is paired with (see `_kv_quants`).
-        # Where a run cannot get the KVarN cache it asked for, the row labels say
-        # so: plain qN_0 types for a model whose head dims KVarN cannot quantize
-        # (plus the note), and `kvarnN -> qN_0` for an architecture whose bespoke
-        # cache never sees the KVarN params.
+        # beellama --kv-tail-tokens the quant is paired with (`_kv_quants`). Where
+        # a run cannot get the KVarN cache it asked for, the row labels say so.
         arch = info.get("arch")
         kv_quants = info["kv_quants"]
         labels = {(q, t): _kv_display_label(q, t, arch) for q, t in kv_quants}

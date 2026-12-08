@@ -6,52 +6,34 @@
     pixi run maya-start Hy4 -- --context 131072 # anything after `--` goes to maya.py
     python scripts/maya/run.py --print port     # what start.sh asks it
 
-Three things this adds over calling ``maya.py`` directly, and one it takes away:
+What this changes against calling ``maya.py`` directly:
 
-* **Preparation without a compiler.** The `maya` recipe compiles the CUDA engines at package
-  build time, so the environment carries no ``nvcc``, no ``g++`` and no CMake; upstream's
-  ``maya.py --setup`` would refuse to run. This wrapper therefore prepares a profile *in
-  process*: it imports the installed ``maya.py`` and replaces exactly the three steps the
-  package already did -- the PC check's toolkit questions (``check_pc``), the pip/pip-llama.cpp
-  step (``tools_step``) and the engine build (``build_step``, which now verifies the recipe's
+* **Preparation without a compiler.** The recipe compiles the CUDA engines, so the environment
+  carries no ``nvcc``, no ``g++`` and no CMake, and upstream's ``maya.py --setup`` would refuse
+  to run.  Preparation imports the installed ``maya.py`` and replaces exactly the three steps
+  the package already did -- the PC check's toolkit questions (``check_pc``), the pip step
+  (``tools_step``) and the engine build (``build_step``, which verifies the recipe's
   ``build/MAYA-BUILD.json`` against the tree's source hash) -- then calls Maya's own ``main()``.
-  Everything else is upstream: the GPU choice, the VRAM fit, the drafting decision, the pack,
-  the run config. A start of an installed config needs none of that (Maya's own
-  ``refresh_engine`` is a no-op while the source hash matches).
-
-* **No private Python environment.** ``maya.py`` re-executes itself through ``maya.sh`` when it
-  thinks it was started by hand, and ``maya.sh`` builds a ``.venv`` and pip-installs Maya's
-  dependencies from PyPI -- unpinned, and it would ignore this environment. It decides that with
-  ``sys.prefix == sys.base_prefix``, which is true in any conda env; ``MAYA_SH=1`` (the marker
-  ``maya.sh`` sets itself) tells it the interpreter is already the right one, so the pixi
-  packages are the ones used.
-
-* **Files from the shared Hugging Face cache.** For a family whose files Maya publishes as a
-  JSON manifest (``tools/hy4/download.json`` today) this downloads them at the pinned revision
-  into ``~/.cache/huggingface/hub`` -- the same blobs ``llama-server -hf`` uses -- and symlinks
-  them, under the names Maya's manifest expects, into ``<env>/opt/maya/models/<size>/``. Maya
-  verifies them against the manifest's sizes and sha256 (once each) and writes the pack beside
-  them. A family without such a manifest keeps Maya's own downloader, pointed at the same
-  folder.
-
+  The GPU choice, the VRAM fit, the drafting decision, the pack and the run config stay
+  upstream's.  A start of an installed config needs none of that: ``refresh_engine`` is a
+  no-op while the source hash matches, so a start can never bypass the recipe silently.
+* **No private Python environment.** ``maya.py`` re-executes itself through ``maya.sh`` when
+  ``sys.prefix == sys.base_prefix``, true in any conda env, and ``maya.sh`` would build a
+  ``.venv`` and pip-install unpinned dependencies.  ``MAYA_SH=1``, the marker ``maya.sh`` sets
+  itself, says the interpreter is already the right one.
+* **Files from the shared Hugging Face cache.** A family whose files Maya publishes as a JSON
+  manifest (``tools/hy4/download.json`` today) is fetched at the pinned revision into
+  ``~/.cache/huggingface/hub`` and symlinked under the names the manifest expects into
+  ``<env>/opt/maya/models/<size>/``; Maya verifies sizes and sha256 and writes the pack beside
+  them.  A family without such a manifest keeps Maya's own downloader.
 * **Prepare vs start.** A profile whose run config exists and whose settings did not move is
-  started with ``--config``; anything else is prepared first. ``--force-setup`` ignores the
-  record, ``--no-prepare`` refuses to prepare (start what is there or fail).
-
-Two smaller ones:
-
-* **Engine flags maya.py has no option for.** ``--kv`` (the attention cache's rows: Hy4-Flash's
-  ``auto`` / ``f16`` / ``q8``), ``--kv-streaming`` and ``--kv-resident`` live in the run
-  config's ``args``, and Maya's setup rewrites those from what it works out -- a value written
-  there by hand is lost at the next prepare. This wrapper writes them into the config after
-  every prepare, from the profile (``kv = q8`` in ``maya.ini``).
-
-* **No browser.** ``maya.py`` appends ``--open`` to its server whenever it finds a display, and
-  a start here is a background service: the dashboard is served either way, so ``DISPLAY`` and
-  ``WAYLAND_DISPLAY`` are dropped from the environment the start inherits.
-
-The port comes from ``maya.ini`` too: llama-server owns 9931 and Strata 8082, so these do not
-collide. A port someone else owns is refused by ``start.sh`` rather than taken over.
+  started with ``--config``; anything else is prepared first.  ``--force-setup`` ignores the
+  record, ``--no-prepare`` refuses to prepare.
+* **Engine flags maya.py has no option for.** ``--kv``, ``--kv-streaming`` and
+  ``--kv-resident`` live in the run config's ``args``, and Maya's setup rewrites those from
+  what it works out, so the wrapper writes them in after every prepare.
+* **No browser.** ``maya.py`` appends ``--open`` whenever it finds a display, and a start here
+  is a background service, so ``DISPLAY`` and ``WAYLAND_DISPLAY`` are dropped.
 """
 
 from __future__ import annotations
@@ -101,9 +83,6 @@ def die(msg: str, hint: str | None = None) -> None:
     raise SystemExit(1)
 
 
-# ---------------------------------------------------------------------------
-#  the engine flags the profile owns
-# ---------------------------------------------------------------------------
 def without_args(args: list[str], flags: frozenset[str] | set[str]) -> list[str]:
     """A config's engine arguments without `flags` and the value each takes."""
     kept: list[str] = []
@@ -120,10 +99,8 @@ def without_args(args: list[str], flags: frozenset[str] | set[str]) -> list[str]
 def pin_engine_args(config: Path, pairs: list[tuple[str, str | None]]) -> None:
     """Write the profile's `CONFIG_FLAGS` into the run config's `args`.
 
-    `--kv`, `--kv-streaming` and `--kv-resident` are the engine's own options: maya.py has no
-    flag for them, and its setup rewrites `args` from what it works out, so a value written
-    there by hand does not survive the next prepare. They are written here instead, right
-    after a prepare -- which is why they are part of the prepare signature (common): a
+    Maya's setup rewrites `args` from what it works out, so a value written there by hand
+    does not survive the next prepare.  They are part of the prepare signature (common): a
     change in maya.ini prepares again and rewrites the config with the new value.
     """
     wanted = [(flag, value) for flag, value in pairs if flag in CONFIG_FLAGS]
@@ -144,9 +121,6 @@ def pin_engine_args(config: Path, pairs: list[tuple[str, str | None]]) -> None:
     say(f"engine: {pinned or 'no pinned flags'} ({config.name})")
 
 
-# ---------------------------------------------------------------------------
-#  the model files
-# ---------------------------------------------------------------------------
 def local_name(rel: str) -> str:
     """A manifest path as the file name Maya keeps in the model folder: its Hub name, with a
     ``.gguf_file`` saved as the ``.gguf`` the pack and the engine read."""
@@ -183,9 +157,9 @@ def hy4_plan(
     """Hy4-Flash's files for one size, as ``(model folder, [(repo, revision, path, size)],
     local names)`` -- what to fetch, in the order Maya's manifest lists it.
 
-    The manifest is the single table of those files (``tools/hy4/download.json``): each size's
-    trunk, the n-gram table every size shares, the size's DFly2 drafter, the MTP block when a
-    profile drafts with it instead, and the vision tower's mmproj unless ``--no-vision``.
+    The manifest (``tools/hy4/download.json``) names each size's trunk, the n-gram table every
+    size shares, the size's DFly2 drafter, the MTP block when a profile drafts with it instead,
+    and the vision tower's mmproj unless ``--no-vision``.
     """
     manifest = json.loads((app / "tools" / "hy4" / "download.json").read_text("utf-8"))
     full = quants(app).full_name("hy4", key)
@@ -218,8 +192,8 @@ def hy4_plan(
 def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     """Put a profile's model files where Maya expects them, from the shared Hub cache.
 
-    Returns the folder to hand ``maya.py --model-dir``, or None when this family's files are
-    not in a manifest here and Maya should download them itself.
+    Returns the folder to hand ``maya.py --model-dir``, or None when Maya should download
+    this family's files itself.
     """
     model = flag_value(pairs, "--model")
     split = split_model(app, model)
@@ -243,9 +217,6 @@ def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     return folder
 
 
-# ---------------------------------------------------------------------------
-#  preparing a profile with the recipe's engine (no compiler in the environment)
-# ---------------------------------------------------------------------------
 def prepare(app: Path, args: list[str]) -> int:
     """Run Maya's own setup in this process, with the steps the package already did replaced.
 
@@ -254,7 +225,7 @@ def prepare(app: Path, args: list[str]) -> int:
     the engine is not compiled (it is checked against the tree it was built from).
     """
     os.environ["MAYA_SH"] = (
-        "1"  # (this *is* the right interpreter: see the module docstring)
+        "1"  # the marker maya.sh sets itself: see the module docstring
     )
     sys.path.insert(0, str(app))
     sys.path.insert(0, str(app / "tools"))
@@ -306,9 +277,7 @@ def prepare(app: Path, args: list[str]) -> int:
             )
         gpus = maya.choose_gpus(a, found, maya.MIN_CC, family)
         archs = sorted({int(g["arch"]) for g in gpus})
-        maya.select_build_backend(
-            "cuda"
-        )  # (Maya's own check does this: build/, build/MAYA-BUILD.json)
+        maya.select_build_backend("cuda")  # Maya's own check does this too
         say(
             "GPUs: "
             + ", ".join(maya.gpu_label(g) for g in gpus)
@@ -352,9 +321,6 @@ def prepare(app: Path, args: list[str]) -> int:
     return int(code or 0)
 
 
-# ---------------------------------------------------------------------------
-#  main
-# ---------------------------------------------------------------------------
 PRINT_KEYS = (
     "profile",
     "port",
@@ -403,7 +369,7 @@ def main() -> int:
         flag, sep, inline = token.partition("=")
         takes_value = not sep and i + 1 < len(argv) and not argv[i + 1].startswith("--")
         if not token.startswith("--"):
-            # a profile name is the shell scripts' business; a stray word here is a mistake
+            # profile names are the shell scripts' business
             die(f"unexpected argument {token!r}", "everything else goes after `--`")
         if flag == "--print":
             if sep:
@@ -464,7 +430,7 @@ def main() -> int:
 
     config = config_for(app, model)
     # the folder is part of the preparation: a different models root (MAYA_MODELS_DIR, a
-    # recreated env) means the config's --model-dir and the pack paths inside it are stale
+    # recreated env) leaves the config's --model-dir and the pack paths inside it stale
     signature = prepare_signature(
         [*pairs, ("--model-dir", folder.as_posix())] if folder is not None else pairs
     )
@@ -484,9 +450,9 @@ def main() -> int:
         why = None
 
     # A start applies only maya.py's start-time flags to an installed config.  `--model-dir`
-    # in particular must not appear there: maya.py reads it as "the files of a model you
-    # already have", and without a family flag that means DeepSeek -- it would go and set up
-    # maya-ds4 behind a Hy4-Flash profile.
+    # is a preparation flag, never a start one: maya.py reads it as "the files of a model you
+    # already have", and without a family flag that means DeepSeek -- a Hy4-Flash start would
+    # go and set up maya-ds4.
     start_flags = [p for p in pairs if p[0] in START_FLAGS]
     prepare_flags = list(start_flags)
     if folder is not None:
@@ -545,8 +511,7 @@ def run(app: Path, args: list[str]) -> int:
     say("> " + " ".join(argv))
     env = dict(os.environ, MAYA_SH="1")  # see the module docstring
     # maya.py hands serve/server.py `--open` whenever it finds a display, and a start from a
-    # task is a background service: nobody asked for a tab.  Only the automatic open goes --
-    # the dashboard is served either way ("web_ui": false would take the page away too).
+    # task is a background service.  The dashboard is served either way.
     env.pop("DISPLAY", None)
     env.pop("WAYLAND_DISPLAY", None)
     try:

@@ -2,19 +2,16 @@
 """Benchmark whatever Maya is serving right now.
 
 The model name is read off the live server's ``/v1/models``, so the run measures the model
-that is actually loaded instead of one written down in ``pixi.toml``: change ``model`` in
-``maya.ini``, prepare and start again, and this follows it.  The port comes from ``maya.ini``
-too (``MAYA_PORT`` or ``--port`` override it); every other profile's port is tried as well, so
-a server left running on the port ``maya.ini`` had before the last edit is still the one that
-gets measured.
+that is actually loaded.  The port comes from ``maya.ini`` (``MAYA_PORT`` or ``--port``
+override it); every other profile's port is tried as well, so a server left running on the
+port ``maya.ini`` had before the last edit is still measured.
 
     pixi run llama-benchy-maya
     pixi run llama-benchy-maya -- --pp 4096 8192 --runs 5
     pixi run llama-benchy-maya -- --depth 235929        # 90% of a 256K window
 
 Anything after ``--`` goes to llama-benchy itself.  A nonzero ``--depth`` measures decoding
-with a pre-filled context: llama-benchy loads that context first, then measures a request
-against it.  ``--no-cache`` is dropped in that case, since it would send
+with a pre-filled context, so ``--no-cache`` is dropped: it would send
 ``cache_prompt=false`` and defeat the point.
 """
 
@@ -40,8 +37,8 @@ from common import (
 )
 from llama_benchy_book import seed_book_cache
 
-#: what this project asks llama-benchy for: no prefix cache to hit, 7 runs, 128 generated
-#: tokens. Everything else is llama-benchy's own default. The tokenizer is added per model.
+#: no prefix cache to hit, 7 runs, 128 generated tokens; everything else is llama-benchy's
+#: own default.  The tokenizer is added per model.
 BASE_ARGS = [
     "--no-cache",
     "--runs",
@@ -53,8 +50,8 @@ BASE_ARGS = [
 ]
 
 #: llama-benchy cuts the corpus into token counts with a local tokenizer, but Maya's
-#: /v1/models carries none. Most families here are not Qwen's; these are the ones whose own
-#: tokenizer is a Hub repo. A `--tokenizer` after `--` still wins over whichever one is picked.
+#: /v1/models carries none.  These are the families whose own tokenizer is a Hub repo.
+#: A `--tokenizer` after `--` still wins.
 DEFAULT_TOKENIZER = "tencent/Hy4-flash"
 TOKENIZERS = (
     ("hy4", "tencent/Hy4-flash"),
@@ -97,9 +94,8 @@ def pick(models: list[dict]) -> dict | None:
 def ports(extra: list[str]) -> list[str]:
     """The port the active profile serves on, then every other profile's.
 
-    MAYA_PORT and a `--port` after `--` name the profile being measured and win; the active
-    profile's own `port` follows, then the rest of the file, so a server left running on the
-    port maya.ini had before the last edit is still found.
+    MAYA_PORT and a `--port` after `--` win, then the active profile's own `port`, then the
+    rest of the file.
     """
     out: list[str] = []
     override = os.environ.get("MAYA_PORT")
@@ -125,7 +121,6 @@ def ports(extra: list[str]) -> list[str]:
 
 
 def main() -> int:
-    # pixi hands the `--` separator through, and llama-benchy has no use for it
     extra = [a for a in sys.argv[1:] if a != "--"]
     tried: list[str] = []
     base = ""
@@ -180,7 +175,6 @@ def main() -> int:
             if word.isdigit():
                 depths.append(int(word))
     if depths and any(depth > 0 for depth in depths):
-        # A prefix cache is only useful if requests are allowed to populate it.
         argv = [a for a in argv if a != "--no-cache"]
         if "--enable-prefix-caching" not in argv:
             argv.append("--enable-prefix-caching")

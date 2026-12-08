@@ -1,18 +1,14 @@
 #!/bin/bash
 # Point pi at the local Maya server, idempotently.
 #
-# pi keeps OpenAI-compatible endpoints in ~/.pi/agent/models.json (settings.json is for
-# packages, tools and theme, and is left alone), and its openai-completions client reads
-# Maya's reasoning_content, so the thinking block renders as thinking. Both launchers call
-# this before starting pi: bwrap-pi.sh binds the host's models.json into the sandbox, so the
-# file edited here is what the sandboxed pi reads too.
+# pi keeps OpenAI-compatible endpoints in ~/.pi/agent/models.json, and bwrap-pi.sh binds the
+# host's file into the sandbox, so what is written here is what a sandboxed pi reads too.
 #
-# Maya serves one profile at a time, but switching profiles should not mean editing pi's
-# config: every section of maya.ini becomes a model of the `maya` provider. Port and context
-# come from that profile (MAYA_PORT etc. win for the active one), the model id from its
-# installed run config or, before Maya has prepared it, from the family's own id. An existing
-# `maya` provider keeps its hand-edited baseUrl and models; only the missing profile models
-# are appended.
+# Every section of maya.ini becomes a model of the `maya` provider, so switching profiles
+# does not mean editing pi's config. Port and context come from that profile (MAYA_PORT etc.
+# win for the active one), the model id from its installed run config or, before Maya has
+# prepared it, from the family's own id. An existing `maya` provider keeps its hand-edited
+# baseUrl and models; only the missing profile models are appended.
 
 set -o errexit
 set -o nounset
@@ -88,12 +84,13 @@ function modelEntry(profile) {
 
 let existing = models.providers.maya;
 if (existing) {
-  // hand-edited (or written when the port was different): only report a stale port
+  // hand-edited: only report a stale port
   const port = (existing.baseUrl ?? "").match(/:(\d+)/);
   if (port && port[1] !== activePort) {
     console.log(`maya: models.json still points at :${port[1]}, the profile serves :${activePort}`);
   }
 } else {
+  // openai-completions: this client reads Maya's reasoning_content, so thinking renders as thinking
   existing = { baseUrl, api: "openai-completions", apiKey: "maya", models: [] };
   models.providers.maya = existing;
 }

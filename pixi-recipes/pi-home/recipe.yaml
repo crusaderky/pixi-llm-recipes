@@ -8,5 +8,5 @@ source:
 build:
   number: 0
   script:
-    # Extension-less: resolves to build.sh on Linux and build.bat on Windows
+    # Extension-less: build.sh on Linux, build.bat on Windows.
     file: build

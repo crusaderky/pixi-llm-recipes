@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
 """
-Parse perplexity.log, extract each run's quantization settings and per-chunk KL
-divergence, generate HTML and/or Markdown report with table + log-scale plot.
+Parse perplexity.log into an interactive Chart.js HTML report and a Markdown
+report with static matplotlib SVG plots.
 
-A run's display label is built from whatever the sweep actually varied -- the
-model (`--hf-repo`), the KV cache (`-ctk`/`-ctv`/`--kv-tail-tokens`), or any
-other option -- and a `# LABEL:` comment in the log overrides it (see
-`_build_labels`).  The Pareto/x-axis cost is total VRAM: the model weights, read
-off the `# model:` provenance the sweeper records, plus the KV cache at the
-projected context.  Weights there means *resident* weights -- the provenance's
-`lazy=` bytes, a tensor llama.cpp gathers a row at a time out of the mmap
-(Qwen3.8-Flash-Next's 26.8 GiB n-gram table, a quarter of its file), get their own
-"On disk" column and stay out of the cost.
-
-HTML report: interactive Chart.js plot.
-Markdown report: static SVG plot (via matplotlib) + cross-ref link to HTML.
+A run's display label is built from whatever the sweep varied -- model, KV
+cache, any other option -- and a `# LABEL:` comment in the log overrides it (see
+`_build_labels`).  The x-axis cost is total VRAM: the *resident* weights from
+the `# model:` provenance plus the KV cache at the projected context; the
+provenance's `lazy=` bytes get their own "On disk" column and stay out of the
+cost.
 
 Usage:
 
@@ -67,15 +61,10 @@ def _fetch_chart_js() -> str:
 
 
 # ---------------------------------------------------------------------------
-#  "Context (MiB) @ 256k" column.
-#
-#  The KV-cache VRAM of a run does not follow from bpw alone: it comes from
-#  kv_cache_common.ModelKV, which captures the model's layer geometry and models
-#  beellama v0.4.1's persistent KV-cache allocation (see that module for the
-#  details). The exact-tail overlay it models scales with the tail and
-#  n_parallel, so the figure is deployment-dependent: the report evaluates at a
-#  chosen context (--ctx-size, default: the run's own context from the log) and
-#  n_parallel (--n-parallel, default 4 = llama-server's auto).
+#  "Context (MiB) @ 256k" column: kv_cache_common.ModelKV sizes the KV cache
+#  from the model's layer geometry (beellama v0.4.1 allocation). The exact-tail
+#  overlay scales with the tail and n_parallel, so the figure is evaluated at
+#  --ctx-size (default: the run's own context) and --n-parallel (default 4).
 # ---------------------------------------------------------------------------
 DEFAULT_CTX_SIZE = 262144  # 256k tokens (256 * 1024); override with --ctx-size
 BYTES_PER_MIB = 1 << 20
@@ -111,10 +100,9 @@ def _context_calc(
     n_ctx=DEFAULT_CTX_SIZE,
 ):
     """Total KV-cache size (MiB) at ``n_ctx`` tokens for the (ctk, ctv, tail)
-    combo and ``n_parallel`` parallel sequences, plus a human-readable
-    derivation string for the table tooltip. The quant bpw already includes
-    KVarN's per-tile scale overhead, but not its f16 staging ring, which is a
-    separate allocation and needs the quant *name* -- hence ``kvarn``."""
+    combo and ``n_parallel`` sequences, plus a derivation string for the table
+    tooltip. The quant bpw includes KVarN's per-tile scale but not its f16
+    staging ring, a separate allocation that needs the quant *name*."""
     bpw_k, bpw_v = resolve_bpw(ctk), resolve_bpw(ctv)
     kvarn = ctk.lower().startswith("kvarn") or ctv.lower().startswith("kvarn")
     mib = (
@@ -139,14 +127,11 @@ def _context_calc(
 #  Log parser
 # ---------------------------------------------------------------------------
 # Runs, their command lines, their `# LABEL:` overrides and their `# model:`
-# weight sizes all come from perplexity_common.iter_runs; the options of one
-# command line come from its parse_cmd_args, which canonicalises every spelling
-# llama.cpp accepts (`-ctk` and `--cache-type-k`, `-hf` and `--hf-repo`) so that
-# logs written before the cross-product redesign still parse.
+# weight sizes come from perplexity_common.iter_runs.
 #
-# Baseline logits dump logs "perplexity: … seconds per pass"; KLD runs log
-# "kl_divergence: … seconds per pass". Match either so the baseline speed is
-# derived from the per-pass time, not the (remaining-time) ETA fallback.
+# Baseline logits dumps log "perplexity: … seconds per pass", KLD runs
+# "kl_divergence: …". Match either so baseline speed comes from the per-pass
+# time, not the ETA fallback.
 SECONDS_PER_PASS_RE = re.compile(
     r"(?:kl_divergence|perplexity): (\d+\.?\d*) seconds per pass"
 )
@@ -160,11 +145,9 @@ PPL_COR_RE = re.compile(
 )
 # "Same top p: 97.148 ± 0.043 %"
 TOP_P_RE = re.compile(r"^Same top p:\s*([\d.]+)\s*±\s*([\d.]+)", re.MULTILINE)
-# "Same sampled p: 48.512 ± 0.061 %" -- the collision probability
-# sum_i p_base(i)*p(i), i.e. temperature-1 agreement, as opposed to "Same top p"
-# which only compares the argmax (greedy decoding). Only emitted by patched
-# llama-perplexity builds, so every consumer below treats it as optional: on a log
-# without it the column and the plot are silently omitted.
+# "Same sampled p: 48.512 ± 0.061 %" -- temperature-1 agreement, as opposed to
+# "Same top p" which compares only the argmax. Only patched llama-perplexity
+# builds emit it, so every consumer below treats it as optional.
 COLL_P_RE = re.compile(r"^Same sampled p:\s*([\d.]+)\s*±\s*([\d.]+)", re.MULTILINE)
 # llama.cpp's log prefix: `0.00.355.939 E ` / `0.00.355.943 I `. Stripped from a
 # quoted failure line, where it says nothing.
@@ -176,14 +159,10 @@ ERROR_LINE_RE = re.compile(r"\b(error|failed|abort|terminate|what\(\))", re.IGNO
 def _failure_reason(lines: list[str], cmd: str) -> str:
     """Why a run has no KL divergence summary, in llama-perplexity's own words.
 
-    Its stdout and stderr are interleaved in the log, so the fatal line is not
-    reliably the last one (a `error: --model is required` can land in the middle
-    of the "Available GGUF files" listing it aborted on) -- hence the search for
-    an error-shaped line, with the last line of output as the fallback.
-
-    Returns "" when the block has no output at all: a sweep killed between the
-    provenance comment and the child's first write leaves exactly that, and it
-    is an unfinished log entry rather than a failed measurement.
+    Stdout and stderr interleave in the log, so the fatal line is not reliably
+    the last one: search for an error-shaped line, else take the last line of
+    output. "" when the block has no output at all -- an unfinished log entry,
+    not a failed measurement.
     """
     body = [
         s for ln in lines if (s := ln.strip()) and s != cmd and not s.startswith("#")
@@ -197,13 +176,10 @@ def _failure_reason(lines: list[str], cmd: str) -> str:
 def _common_params(runs: list[dict]) -> str:
     """The command-line options every run shares, in the first run's spelling.
 
-    An option whose *value* differs anywhere is dropped along with its flag, so
-    the block shows only what the rows genuinely have in common -- everything
-    else is in their labels.  The KLD plumbing is excluded: the logits-dump run
-    lacks ``--kl-divergence`` by construction.  So is anything in
-    :data:`NEUTRAL_KEYS`, which measures nothing -- but *not*
-    :data:`PLACEMENT_KEYS`: those are absent from the labels, and a shared
-    ``-ngl 99`` is what makes the speed chart interpretable.
+    An option whose *value* differs anywhere is dropped with its flag. KLD
+    plumbing and :data:`NEUTRAL_KEYS` are excluded; :data:`PLACEMENT_KEYS` are
+    not -- they are absent from the labels, and a shared ``-ngl 99`` is what
+    makes the speed chart interpretable.
     """
     if not runs:
         return ""
@@ -226,17 +202,9 @@ def _common_params(runs: list[dict]) -> str:
 def _kv_label(ctk: str, ctv: str, tail: int | str, show_tail: bool) -> str:
     """Compact display label for a (ctk, ctv, kv-tail-tokens) combo.
 
-    * A symmetric pair ``qk == qv`` always collapses to a single ``qk``: naming
-      the same quant twice says nothing the one mention does not.
-    * The `` tN`` suffix appears only where it carries information -- when
-      --kv-tail-tokens is passed explicitly somewhere in the log
-      (``show_tail``) *and* this run's tail is not 0. A tail of 0 is the
-      absence of a tail, so ``t0`` is noise on every label that carries it.
-      ``tail`` is the effective value: the explicit one, or the default when
-      omitted (128 for KVarN caches, 0 otherwise); it may also be a
-      non-numeric beellama tail spec, which is shown verbatim.
-
-    Examples: ``q8_0``, ``q8_0/q4_0``, ``kvarn4 t128``, ``q4_0 t1024``.
+    A symmetric pair collapses to one quant; the `` tN`` suffix appears only when
+    ``show_tail`` *and* this run's effective tail is not 0. Examples: ``q8_0``,
+    ``q8_0/q4_0``, ``kvarn4 t128``, ``q4_0 t1024``.
     """
     quant = ctk if ctk == ctv else f"{ctk}/{ctv}"
     return f"{quant} t{tail}" if show_tail and str(tail) != "0" else quant
@@ -250,20 +218,16 @@ def _model_name(ref: str) -> str:
     return ref
 
 
-# Marker colours, one per author. Slots 1-3 of the reference categorical theme
-# plus its violet, in fixed order (never cycled while spare slots remain, never
-# reassigned by rank -- they key off the sorted author name, so filtering the
-# report cannot repaint the survivors). Validated for a scatter, i.e. over *all*
-# pairs rather than adjacent ones, on this report's white card:
+# Marker colours, one per author, keyed off the sorted author name so filtering
+# the report cannot repaint the survivors. Validated over *all* pairs on this
+# report's white card:
 #
 #   validate_palette.js "#2a78d6,#eb6834,#1baf7a,#4a3aa7" \
 #       --mode light --surface "#ffffff" --pairs all
-#   worst CVD ΔE 9.2 (deutan), worst normal-vision ΔE 16.3 -- all checks pass.
 #
-# The one WARN is aqua at 2.82:1 against white, which obliges relief: the report
-# carries both permitted forms, a full table of every run and direct labels on
-# the plotted points. A fifth author reuses the four hues, so identity moves to
-# the marker shape as well -- adding a fifth hue is what fails the floors.
+# Aqua warns at 2.82:1 against white, relieved by the full table and the direct
+# point labels. A fifth author reuses the hues and moves identity to the marker
+# shape -- a fifth hue fails the floors.
 AUTHOR_COLORS = ("#2a78d6", "#eb6834", "#1baf7a", "#4a3aa7")
 #: Secondary channel once the hues run out: (Chart.js pointStyle, matplotlib
 #: marker, legend glyph).
@@ -289,13 +253,9 @@ def _author(ref: str) -> str:
 
 
 def _present_authors(runs: list[dict]) -> dict[str, AuthorStyle]:
-    """Author -> marker style for the authors actually plotted.
-
-    The style itself was fixed over the *whole* log by :func:`_author_styles`
-    and stashed on each run, so filtering the report down to a few authors
-    (``--author``) narrows the legend without repainting anyone: a colour means
-    the same publisher in every view of the same log.
-    """
+    """Author -> marker style for the authors actually plotted; the styles were
+    fixed over the *whole* log by :func:`_author_styles`, so filtering narrows
+    the legend without repainting anyone."""
     return dict(
         sorted(
             (_author(r["model_ref"]), r["author_style"])
@@ -306,9 +266,8 @@ def _present_authors(runs: list[dict]) -> dict[str, AuthorStyle]:
 
 
 #: KV-cache types mainline llama.cpp accepts for -ctk/-ctv. Anything else in a
-#: log came from the beellama fork (its kvarnN family, q6_0/q3_0/q2_0, turboN),
-#: which is what the sidebar's "deselect non-stock quants" button drops: those
-#: runs are unreachable on a stock build.
+#: log came from the beellama fork (kvarnN, q6_0/q3_0/q2_0, turboN) and is
+#: unreachable on a stock build.
 STOCK_KV_QUANTS = frozenset(
     {"f32", "f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"}
 )
@@ -322,10 +281,8 @@ def _has_tail(r: dict) -> bool:
     """Whether the run keeps an f16 exact tail in front of its quantized body.
 
     What the sidebar's "deselect exact tail" button drops. A KVarN cache always
-    counts: it stores 128 tokens exactly no matter what ``--kv-tail-tokens``
-    says, so there is no tail-less KVarN run to keep. Otherwise any tail spec
-    but ``0`` counts, including the non-numeric beellama ones (``auto``, a
-    per-group list) that ``tail`` cannot size -- unsizeable is not absent.
+    counts (128 exact tokens whatever ``--kv-tail-tokens`` says); otherwise any
+    tail spec but ``0`` does, including the ones ``tail`` cannot size.
     """
     if r["ctk"].startswith("kvarn") or r["ctv"].startswith("kvarn"):
         return True
@@ -335,11 +292,9 @@ def _has_tail(r: dict) -> bool:
 def _model_quants(runs: list[dict]) -> dict[str, str]:
     """Display quant per model reference, taken from the file each run loaded.
 
-    The `-hf` tag is not it: several tags of one repo can name the same file,
-    and a repo may leave its own marker out of the tag while every file carries
-    it. The provenance says which file was loaded, so that is what names it --
-    minus the model name shared across the log, which distinguishes nothing.
-    Runs whose log predates the provenance fall back to their tag.
+    The `-hf` tag is not it: several tags can name one file, and a repo may
+    leave its own marker out of the tag while every file carries it. Runs whose
+    log predates the provenance fall back to their tag.
     """
     primary, by_repo = {}, {}
     for r in runs:
@@ -360,11 +315,9 @@ def _model_quants(runs: list[dict]) -> dict[str, str]:
 def _sidebar_groups(runs: list[dict]) -> list[dict]:
     """The sidebar's three grouping sections, each a list of {name, ids}.
 
-    Authors go alphabetically; the two quant sections go by descending weight,
-    which is bits-per-weight for a fixed model -- a KV pair is ranked by
-    ``bpw(ctk) + bpw(ctv)`` and a model quant by the size of the shards it
-    loaded, since nothing in a GGUF name reliably orders Q4_K_S below Q4_K_M.
-    A run appears once in each section, so any run can be reached three ways.
+    Authors go alphabetically; the quant sections by descending weight, a model
+    quant by the size of the shards it loaded (nothing in a GGUF name reliably
+    orders Q4_K_S below Q4_K_M).
     """
     quants = _model_quants(runs)
 
@@ -384,12 +337,10 @@ def _sidebar_groups(runs: list[dict]) -> list[dict]:
             ],
         }
 
-    # A KV group is ranked and labelled by the cache it actually costs, not by
-    # its bits per weight: an exact tail adds bytes without changing the quant,
-    # so `q4_0 t1024` has to sort above plain `q4_0` instead of tying with it
-    # and landing wherever the name happens to fall. Where no run has a sized
-    # cache -- an unrecognised model -- bpw is all there is to rank on, and the
-    # figure is left off rather than printed as MiB it is not.
+    # A KV group is ranked and labelled by the cache it actually costs: an exact
+    # tail adds bytes without changing the quant, so `q4_0 t1024` has to sort
+    # above plain `q4_0`. Where no run has a sized cache -- an unrecognised model
+    # -- bpw is all there is to rank on, and the figure is left off.
     sized = all(r.get("ctx_mib") is not None for r in runs)
     return [
         section(
@@ -411,10 +362,8 @@ def _sidebar_groups(runs: list[dict]) -> list[dict]:
 
 def _selected(r: dict, ctk: set[str], ctv: set[str], authors: set[str]) -> bool:
     """Whether a run passes the --cache-type-k / --cache-type-v / --author
-    whitelists: OR within a flag, AND between them, and a flag that was not
-    passed selects everything. The sets are pre-lowercased; matching ignores
-    case so ``--author liquidai`` and ``--cache-type-k Q8_0`` do what they read
-    like instead of silently selecting nothing.
+    whitelists: OR within a flag, AND between them, case-insensitive, and a flag
+    that was not passed selects everything.
     """
     return (
         (not ctk or r["ctk"].lower() in ctk)
@@ -424,13 +373,8 @@ def _selected(r: dict, ctk: set[str], ctv: set[str], authors: set[str]) -> bool:
 
 
 def _author_styles(runs: list[dict]) -> dict[str, AuthorStyle]:
-    """Marker style per author, or ``{}`` when the sweep has only one.
-
-    Colouring by author is what makes a multi-publisher sweep readable at a
-    glance -- whose quant is which -- so it only kicks in when there is more
-    than one to tell apart; a single-author sweep keeps the plain per-stat
-    colour and gains no legend entries it cannot use.
-    """
+    """Marker style per author, or ``{}`` when the sweep has only one: colouring
+    by author only pays off when there is more than one to tell apart."""
     authors = sorted({_author(r["model_ref"]) for r in runs})
     if len(authors) < 2:
         return {}
@@ -446,9 +390,8 @@ def _author_styles(runs: list[dict]) -> dict[str, AuthorStyle]:
 def _scatter_by_author(ax, best_pts, sub_pts, styles: dict[str, AuthorStyle]) -> None:
     """Draw the markers of an SVG plot in author colours, grouped by author.
 
-    matplotlib takes one marker per call, so the points are grouped rather than
-    styled per-point as Chart.js allows. Frontier points are solid, the rest
-    translucent, which keeps "on the frontier" readable independently of hue.
+    matplotlib takes one marker per call. Frontier points are solid, the rest
+    translucent, so "on the frontier" reads independently of hue.
     """
     for pts, alpha, size in ((best_pts, 1.0, 36), (sub_pts, 0.35, 22)):
         by_author: dict[str, list[tuple[float, float]]] = {}
@@ -490,13 +433,9 @@ def _legend(ax, styles: dict[str, AuthorStyle], **kwargs) -> None:
 
 
 def _author_quant(ref: str) -> str:
-    """``author/model:quant`` -> ``author:quant``, or "" if *ref* is not one.
-
-    The model name is the part a reader least needs: one sweep compares quants
-    of one model, so what tells its runs apart is who published each and which
-    quant it is.  It is dropped even when it differs between models -- the full
-    spec is one hover away in the table.
-    """
+    """``author/model:quant`` -> ``author:quant``, or "" if *ref* is not one: what
+    tells the runs of one sweep apart is who published each and which quant it
+    is."""
     repo, colon, quant = ref.partition(":")
     author, slash, _ = repo.partition("/")
     return f"{author}:{quant}" if colon and slash and quant else ""
@@ -505,13 +444,11 @@ def _author_quant(ref: str) -> str:
 #: Split-GGUF suffix on a file name, e.g. `-00001-of-00002`.
 _SPLIT_SUFFIX_RE = re.compile(r"-\d{5}-of-\d{5}$")
 
-#: Separator between the parts of a GGUF file name.  A dash always, and a dot
-#: **except between two digits**: publishers join the quant to the model name
-#: either way -- `MiniCPM5-2B-Q6_K.gguf` next to mradermacher's
-#: `MiniCPM5-2B.i1-Q6_K.gguf` and `LFM2.5-2.6B.Q6_K.gguf` -- while a dot
-#: *inside* a number is part of the name itself (`LFM2.5`, `2.6B`, `Qwen3.8`).
-#: Splitting on dashes alone welds `2B.i1` / `2.6B.Q6_K` into one segment, which
-#: no sibling can then match, so the model name survives into the label.
+#: Separator between the parts of a GGUF file name: a dash always, and a dot
+#: **except between two digits**. Publishers join the quant to the model name
+#: either way (`MiniCPM5-2B-Q6_K.gguf` next to `MiniCPM5-2B.i1-Q6_K.gguf`), while
+#: a dot inside a number is part of the name itself (`LFM2.5`, `2.6B`); splitting
+#: on dashes alone welds `2.6B.Q6_K` into one segment no sibling can match.
 _SEGMENT_RE = re.compile(r"-|(?<![0-9])\.|\.(?![0-9])")
 
 
@@ -534,24 +471,11 @@ def _file_quants(by_repo: dict[str, set[str]]) -> dict[str, str]:
     """Each GGUF file name as a quant: model name off the front, split off the end.
 
     The model name is what a repo's **own** files all lead with, in whole
-    segments: `MiniCPM5-2B-` for bartowski, `MiniCPM5-2B-heretic-abliterated-`
-    for Abiray, `MiniCPM5-2B.i1-` for mradermacher.  All three are the same
-    sweep and all three must come out as `Q6_K` -- which publisher abliterated
-    or imatrix'd it is what the *author* half of the label says, and repeating
-    it on every one of that author's points says nothing.
-
-    Stripping against the whole log instead cannot do that: the shared prefix
-    stops at the first segment any publisher spells differently, so one repo
-    naming the model `MiniCPM5-2B.i1` drags `2B-` back into everyone's label
-    and Abiray keeps `2B-heretic-abliterated-` on top of it.
-
-    What a repo's siblings do *not* share is kept, which is the marker that
-    distinguishes one of its own mixes from the rest: `QAD-Q4_0` beside
-    LiquidAI's plain `Q4_K_M`, `UD-Q4_K_XL` beside unsloth's plain `Q4_K_M`.
-    A repo contributing a **single** file to the log has no siblings to compare
-    against -- and comparing it with itself would strip everything but its last
-    segment, eating exactly that marker -- so it falls back to the prefix the
-    whole log shares.
+    segments, so every publisher of one model comes out as `Q6_K` and the
+    *author* half of the label says which is which. What a repo's siblings do
+    *not* share is kept: the marker distinguishing its own mixes (`QAD-Q4_0`).
+    A repo contributing a **single** file falls back to the prefix the whole log
+    shares -- comparing it with itself would eat that marker.
     """
     stems = {n: _stem_segments(n) for names in by_repo.values() for n in names}
     overall = _common_segments(list(stems.values()))
@@ -571,19 +495,10 @@ def _model_labels(
 ) -> dict[str, str]:
     """Display name per distinct model reference, dropping what they share.
 
-    * quants of one repo -> the quant alone (``UD-Q4_K_XL``)
-    * several repos -> ``author:quant`` (``LiquidAI:Q8_0``)
-    * anything else -> the whole reference (``--model`` paths shortened to a
-      file name), which is also the fallback whenever the shorter forms would
-      give two different models the same label -- two repos by one author at the
-      same quant, say. A label that cannot tell two runs apart is worse than a
-      long one.
-
-    *quants* names each ref the way the **file it loaded** is named, not the way
-    the command line asked for it (see :func:`_model_quants`): a repo's tag may
-    leave out the marker its file names carry -- AtomicChat's ``:Q4_K_M`` loads
-    ``...-AD-Q4_K_M.gguf`` -- and dropping it would put that model's label next
-    to unsloth's ``UD-Q4_K_XL`` as if only one of them were a custom mix.
+    Quants of one repo -> the quant alone (``UD-Q4_K_XL``); several repos ->
+    ``author:quant`` (``LiquidAI:Q8_0``); anything else -> the whole reference,
+    which is also the fallback whenever a shorter form would give two models the
+    same label. *quants* names each ref the way the file it loaded is named.
     """
     full = {ref: _model_name(ref) for ref in refs}
     if not all(quants.get(ref) for ref in refs):
@@ -593,7 +508,7 @@ def _model_labels(
         return bare
     # `with_author=False` is for the plots, where the author is already the
     # point's colour -- but only while the quants alone still tell every model
-    # apart, since two authors can publish the same one.
+    # apart.
     if not with_author and len(set(bare.values())) == len(bare):
         return bare
     short = {
@@ -616,34 +531,21 @@ def _option_value(value: str | bool | None) -> str:
 def _build_labels(runs: list[dict], show_tail: bool) -> None:
     """Set ``label`` on every run: what this sweep actually varied, and only that.
 
-    The label is a ``|``-joined list of the varying dimensions -- model, then KV
-    cache, then any other option -- because a run is only distinguishable from
-    its siblings by what changed between them:
-
-    * KV cache only (the classic sweep) -> ``q8_0/q5_1 t1024``
-    * quants of one repo -> ``UD-Q4_K_XL``, the shared repo stripped
-    * several repos -> ``LiquidAI:Q8_0`` (see :func:`_model_labels`)
-    * both -> ``UD-Q4_K_XL|q8_0/q5_1 t1024``
-    * anything else that varies -> ``…|n-cpu-moe=8``
-
-    A ``# LABEL:`` comment in the log (from a combo's ``label:`` key) overrides
-    the lot.  When nothing varies -- a single run -- the KV label is used, since
-    an empty label would leave the plots unreadable.
+    A ``|``-joined list of the varying dimensions -- model, then KV cache, then
+    any other option: ``UD-Q4_K_XL|q8_0/q5_1 t1024``, ``…|n-cpu-moe=8``. A
+    ``# LABEL:`` comment in the log overrides the lot; when nothing varies the KV
+    label is used, since an empty label leaves the plots unreadable.
     """
     models = {r["model_ref"] for r in runs}
     quants = _model_quants(runs)
     model_label = _model_labels(models, quants)
     # The plots carry the author in the point colour and the legend, so spelling
-    # it out again on every annotation only crowds them; the table has no colour
-    # to lean on and keeps it.
+    # it out again on every annotation only crowds them.
     plot_model_label = _model_labels(models, quants, with_author=False)
     kv = {(r["ctk"], r["ctv"], r["tail_label"]) for r in runs}
-    # Every option that is neither the model nor the KV cache nor one of the
-    # options a run's identity ignores anyway (KLD plumbing, and everything that
-    # steers where the work runs rather than what it measures), and whose value
-    # is not the same on every run. `None` (flag absent here, present elsewhere)
-    # counts as a value of its own -- which is exactly how a log resumed across
-    # an offload change would otherwise sprout `n-gpu-layers=off` labels.
+    # Every option that is neither the model nor the KV cache nor one a run's
+    # identity ignores anyway, and whose value is not the same on every run.
+    # `None` (flag absent here, present elsewhere) is a value of its own.
     fixed = {*MODEL_KEYS, *KV_KEYS, *IGNORED_KEYS}
     other = sorted({k for r in runs for k in r["args"]} - fixed)
     varying = [k for k in other if len({r["args"].get(k) for r in runs}) > 1]
@@ -667,10 +569,9 @@ def _build_labels(runs: list[dict], show_tail: bool) -> None:
 def parse_log(
     path: str, n_parallel: int = 4, projected_ctx: int | None = None
 ) -> tuple[list[dict], str, int]:
-    """Parse the log. ``projected_ctx`` is the context the KV cache (MiB)
-    column is evaluated at; when None it defaults to the run's own context
-    size: the logits (baseline-generating) run's ``--ctx-size``, else any
-    run's, else 256k. Returns (runs, common_params, projected_ctx)."""
+    """Parse the log. ``projected_ctx`` is the context the KV cache (MiB) column
+    is evaluated at; None takes the logits run's ``--ctx-size``, else any run's,
+    else 256k. Returns (runs, common_params, projected_ctx)."""
     runs = []
     log_ctx: int | None = None  # ctx of the logits (baseline-generating) run
     any_ctx: int | None = None  # ctx of any run (fallback)
@@ -679,15 +580,14 @@ def parse_log(
         args = lr.args
         ctk = _cache_type(args.get("cache-type-k"))
         ctv = _cache_type(args.get("cache-type-v"))
-        # Omitting --kv-tail-tokens defaults to 128 for KVarN caches (KVarN
-        # keeps a 128-token f16 tail by default), 0 otherwise.
+        # KVarN keeps a 128-token f16 tail by default; other caches have none.
         is_kvarn = ctk.startswith("kvarn") or ctv.startswith("kvarn")
         spec = args.get("kv-tail-tokens")
         spec = spec if isinstance(spec, str) else ""
         # beellama takes a SPEC here, not just a token count: `auto`, a
         # positional list, a named group list. Only a plain count can be sized,
-        # so anything else is shown verbatim in the label and sized as if the
-        # flag were absent -- a wrong number would be worse than an honest one.
+        # so anything else is shown verbatim and sized as if the flag were
+        # absent -- a wrong number would be worse than an honest one.
         tail = int(spec) if spec.isdigit() else (128 if is_kvarn else 0)
         tail_label = spec or str(tail)
         if spec and not spec.isdigit():
@@ -713,7 +613,6 @@ def parse_log(
             if min_m:
                 total_minutes = float(min_m.group(1))
 
-        # Robust n_chunks detection
         n_chunks_tmp = 0
         for ln in reversed(lines):
             m_std = re.match(r"^\s*(\d+)", ln)
@@ -732,21 +631,17 @@ def parse_log(
             speed = (n_chunks_tmp * ctx_size) / (total_minutes * 60)
 
         run = {
-            # The run's identity, for labels, hovers and the weight half of the
-            # cost axis. ``sig`` ignores the KLD switches, so the logits run and
-            # its rerun share one.
+            # ``sig`` ignores the KLD switches, so the logits run and its rerun
+            # share one.
             "cmd": lr.cmd,
             "args": args,
             "sig": lr.signature,
             "model_ref": model_ref,
             "log_label": lr.label,
             "weight_files": shards,
-            # Summed from the same filtered set the hover lists, never from the
-            # raw provenance: one source of truth or the two drift apart.
-            # `weight_bytes` is the *resident* half, because that is what the cost
-            # axis is about: a `lazy=` tensor is on disk and gathered a row at a
-            # time from the mmap, so it never occupies VRAM (see
-            # perplexity.py's lazy_bytes_by_shard).
+            # Summed from the same filtered set the hover lists. `weight_bytes`
+            # is the *resident* half: a `lazy=` tensor is on disk and never
+            # occupies VRAM (see perplexity.py's lazy_bytes_by_shard).
             "weight_bytes": sum(f.resident for f in shards.values()),
             "lazy_bytes": sum(f.lazy for f in shards.values()),
             "ctk": ctk,
@@ -768,15 +663,13 @@ def parse_log(
         }
 
         if not lr.has_kld:
-            # Logits-generating run — no KLD stats of its own. The baseline
-            # KLD rerun (same combo + --kl-divergence) carries the measured
-            # baseline numbers; both are flagged in the post-pass below.
+            # Logits-generating run: no KLD stats of its own. The baseline KLD
+            # rerun of the same combo carries them; both flagged in the post-pass.
             if ctx_size and log_ctx is None:
                 log_ctx = ctx_size
             runs.append(run | {"logits": True})
             continue
 
-        # Count chunks for display; parse summary for statistics
         # Find last chunk's index (not count — chunks 2-575 may be collapsed to [...])
         n_chunks = 0
         for ln in reversed(lines):
@@ -810,17 +703,13 @@ def parse_log(
         cor_m = PPL_COR_RE.search(chunk)
 
         if not in_summary:
-            # Aborted run — no KLD stats. Still list in table with blank metrics.
+            # Aborted run: no KLD stats, but still listed with blank metrics.
             if lr.aborted:
                 runs.append(run | {"aborted": True})
                 continue
-            # Not aborted mid-run either: the run died before it could measure
-            # anything -- most often a launch failure (a --hf-repo quant that
-            # does not exist, an unsupported cache type). The cache types alone
-            # cannot identify which run that was, let alone why it failed, so
-            # quote the whole command line and llama-perplexity's own last word.
-            # A block with no output is a sweep killed before the child wrote
-            # anything; there is nothing to diagnose, so drop it silently.
+            # Not aborted either: the run died before measuring anything, most
+            # often a launch failure. Quote the whole command line and
+            # llama-perplexity's own last word.
             if reason := _failure_reason(lines, lr.cmd):
                 print(
                     f"WARNING: no KL divergence summary; dropping run\n"
@@ -844,12 +733,9 @@ def parse_log(
             }
         )
 
-    # Baseline identification. The logits-generating run (``logits`` flag) has
-    # no KLD stats; the baseline is the KLD rerun of the same combo, which
-    # carries the measured numbers (KLD noise floor, top-1) and the
-    # reference speed without the logits-dump I/O. Old logs have no rerun:
-    # the logits run itself stays the baseline (speed reference only, blank
-    # KLD stats).
+    # Baseline identification: the logits run has no KLD stats, so the baseline
+    # is its KLD rerun, carrying the noise floor and the reference speed. Old
+    # logs have no rerun: the logits run itself stays the baseline.
     logits_run = next((r for r in runs if r.get("logits")), None)
     if logits_run is not None:
         rerun = next(
@@ -868,15 +754,13 @@ def parse_log(
             logits_run["baseline"] = True
 
     # Resolve missing weights first: labels name a model by the file it loaded,
-    # so a run whose provenance never resolved would otherwise fall back to its
-    # raw `-hf` tag while its siblings get the stripped file name.
+    # so a run whose provenance never resolved would fall back to its raw `-hf`
+    # tag while its siblings get the stripped file name.
     _resolve_missing_weights(runs)
 
-    # Labels depend on the whole log: only what varies across it is shown, and
-    # the `` tN`` suffix appears on every run iff --kv-tail-tokens is passed
-    # explicitly somewhere. Its absence is a default (128 for KVarN, 0
-    # otherwise), so keying off non-zero tails would wrongly show suffixes for a
-    # KVarN-only log where the flag never appears.
+    # Labels depend on the whole log: only what varies across it is shown. The
+    # `` tN`` suffix appears iff --kv-tail-tokens is passed somewhere; its absence
+    # is a default (128 for KVarN, 0 otherwise).
     if unsized_tails:
         print(
             "WARNING: --kv-tail-tokens "
@@ -887,15 +771,15 @@ def parse_log(
         )
     show_tail = any("kv-tail-tokens" in r["args"] for r in runs)
     _build_labels(runs, show_tail)
-    # Fixed here, over every run in the log, so that a later --author /
-    # --cache-type-* filter cannot change what a colour means.
+    # Fixed over every run in the log, so a later --author / --cache-type-*
+    # filter cannot change what a colour means.
     styles = _author_styles(runs)
     for r in runs:
         r["author_style"] = styles.get(_author(r["model_ref"]))
     common_params = _common_params(runs)
 
-    # Projected context for the KV-cache (MiB) column: explicit --ctx-size,
-    # else the run's own context (logits run first, any run as fallback).
+    # Projected context for the KV-cache (MiB) column: explicit --ctx-size, else
+    # the run's own context (logits run first, any run as fallback).
     if projected_ctx is None:
         projected_ctx = log_ctx or any_ctx or DEFAULT_CTX_SIZE
 
@@ -939,17 +823,12 @@ def _run_shards(files: dict[str, ModelFile], model_ref: str) -> dict[str, ModelF
     """The shards of *model_ref* among those the log recorded for one run.
 
     Logs written before the sweeper resolved quant tags llama.cpp's way name a
-    sibling quant next to the right one -- `:Q4_K_M` also resolved the
-    `…-Q5_K_M-Q4_K_M.gguf` of a mixed-quant repo, and `:BF16` the mmproj beside
-    it -- and summing both reports one model as two. Re-applying the rule here
-    fixes those logs without re-running them.
-
-    Everything is kept when the tag resolves to nothing, which is the honest
-    answer for a repo whose file names do not carry the tag: there the recorded
-    set is all the log knows.
+    sibling quant next to the right one (`:Q4_K_M` also resolved the
+    `…-Q5_K_M-Q4_K_M.gguf` of a mixed-quant repo). Everything is kept when the
+    tag resolves to nothing.
     """
-    # Only an `--hf-repo` spec carries a `:tag`; a `--model` path is its own
-    # answer and resolves through the untagged branch.
+    # Only an `--hf-repo` spec carries a `:tag`; a `--model` path resolves
+    # through the untagged branch.
     tag = model_ref.partition(":")[2] if "/" in model_ref.partition(":")[0] else ""
     keep = set(select_model_files(sorted(f.path for f in files.values()), tag))
     return {name: f for name, f in files.items() if f.path in keep} or files
@@ -958,10 +837,9 @@ def _run_shards(files: dict[str, ModelFile], model_ref: str) -> dict[str, ModelF
 def _model_ref(args: dict[str, str | bool]) -> str:
     """The model a run loaded: its ``--hf-repo`` spec, else its ``--model`` path.
 
-    A ``--hf-file`` pin replaces the repo's ``:quant`` tag with the file's stem,
-    because it is what the run loaded and the tag is not -- and because pinning
-    is the only way to reach a quant whose tag llama.cpp resolves elsewhere, so
-    without this every pinned run of a repo would share one label.
+    A ``--hf-file`` pin replaces the repo's ``:quant`` tag with the file's stem:
+    pinning is the only way to reach a quant whose tag llama.cpp resolves
+    elsewhere, and without this every pinned run of a repo shares one label.
     """
     repo = args.get("hf-repo")
     if isinstance(repo, str) and isinstance(hf_file := args.get("hf-file"), str):
@@ -979,8 +857,7 @@ def _hub_gguf_sizes(repo: str, cache: dict[str, dict[str, int]]) -> dict[str, in
     """GGUF file sizes published by *repo*, fetched once per report.
 
     `?blobs=true` makes the Hub API include each sibling's byte size, so no
-    weights need downloading. Failures are non-fatal: the caller leaves the run
-    unresolved and ``_assign_vram`` falls back to the coarser cost axis.
+    weights are downloaded. Failures are non-fatal.
     """
     if repo not in cache:
         url = HF_MODEL_API.format(repo=urllib.parse.quote(repo, safe="/"))
@@ -1006,19 +883,13 @@ def _hub_gguf_sizes(repo: str, cache: dict[str, dict[str, int]]) -> dict[str, in
 def _resolve_missing_weights(runs: list[dict]) -> None:
     """Fill in model sizes the log's provenance never resolved.
 
-    A run whose `# model:` line is `<unresolved>` still loaded a model -- the
-    sweeper writes provenance before the child starts, and only re-logs it if
-    the file appeared in the cache by the time the child exited. A killed or
-    interrupted sweep can leave that post-run line missing even though the run
-    completed. Without a size, ``_assign_vram`` used to drop the weights of
-    *every* run and collapse the cost axis onto cache bpw, putting all points
-    on one vertical line.
-
-    For ``-hf`` runs, ask the Hub for the repo's GGUF sizes and apply the very
-    same tag/file selection llama.cpp applies (:func:`select_model_files`), so
-    the bytes charged are those of the file the command actually loaded. The
-    Hub knows the file size, not a `lazy=` split, so this is only used where the
-    log has no provenance at all. ``--model`` paths fall back to ``stat()``.
+    A run whose `# model:` line is `<unresolved>` still loaded a model: the
+    sweeper writes provenance before the child starts and re-logs it only if the
+    file appeared by the time the child exited, so a killed sweep can leave that
+    line missing. Without a size ``_assign_vram`` drops the weights of *every*
+    run and collapses the cost axis onto cache bpw. ``-hf`` runs use the Hub's
+    GGUF sizes, filtered the way llama.cpp selects; ``--model`` paths fall back
+    to ``stat()``.
     """
     cache: dict[str, dict[str, int]] = {}
     for r in runs:
@@ -1053,20 +924,16 @@ def _assign_vram(runs: list[dict]) -> None:
 
     Both are all-or-nothing across the log, because they feed the cost axis: a
     row silently missing its weights would sit at the wrong x and could displace
-    a real point from the Pareto frontier.  Weights come from the ``# model:``
-    provenance, with a Hub file-size lookup for runs whose provenance never
-    resolved (see :func:`_resolve_missing_weights`). A size that still cannot be
-    found falls back to the coarser cost metric (see ``_cost_axis``).
+    a real point from the frontier. Weights come from the ``# model:``
+    provenance, with a Hub lookup for runs whose provenance never resolved; a
+    size that still cannot be found falls back to a coarser metric.
 
     ``weights_mib`` is the **resident** half: ``ModelFile.resident`` drops the
-    ``lazy=`` bytes of a tensor llama.cpp reads from the mmap on demand, which are
-    reported separately as ``lazy_mib`` and belong in no cost. A log written
-    before ``lazy=`` existed records none, which is what those bytes used to be
-    counted as anyway -- so such a log reads exactly as it did before.
+    ``lazy=`` bytes, reported separately as ``lazy_mib`` and in no cost.
     """
     # A shard claiming more lazily-read bytes than it has is a broken provenance
-    # line, not a small model: `ModelFile.resident` floors at 0 rather than
-    # sum a negative, which would leave the weights plausible-looking but short.
+    # line: `ModelFile.resident` floors at 0 rather than sum a negative, which
+    # would leave the weights plausible-looking but short.
     bad = [f.path for r in runs for f in r["weight_files"].values() if f.lazy_overflow]
     if bad:
         print(
@@ -1077,9 +944,8 @@ def _assign_vram(runs: list[dict]) -> None:
         )
     for r in runs:
         r["weights_mib"] = None if bad else r["weight_bytes"] / BYTES_PER_MIB or None
-        # Not all-or-nothing and not part of any cost: a model with no lazily-read
-        # tensor honestly has none, and a run whose log predates the `lazy=` field
-        # reports 0, which is what it used to be counted as anyway.
+        # Not all-or-nothing and in no cost: a model with no lazily-read tensor
+        # honestly has none.
         r["lazy_mib"] = r.get("lazy_bytes", 0) / BYTES_PER_MIB or None
     known = [r for r in runs if r["weights_mib"] is not None]
     if known and len(known) != len(runs):
@@ -1103,17 +969,11 @@ def _cost_axis(runs: list[dict], ctx_label: str = "256k") -> tuple[str, str, str
     """Pick the frontier / plot-x cost metric: the most informative one every
     run can supply. Returns (cost_key, x_axis_label, frontier_marker).
 
-    * ``vram_mib`` -- the resident model weights (from the log's ``# model:``
-      provenance, less its ``lazy=`` bytes) plus the KV cache at ``ctx_label``.
-      The only honest cost when the sweep varies the model quantization, since all
-      quants of one model share a KV geometry and would otherwise pile up at the
-      same x.
-    * ``ctx_mib`` -- KV cache alone, when the weights are unrecorded. Tail
-      variants that share a bpw still separate out.
-    * ``weights_mib`` -- weights alone, when the model has no curated geometry.
-    * ``size`` -- bpw(ctk) + bpw(ctv), the last resort.
-
-    Frontier points are drawn solid black on every metric but the last.
+    ``vram_mib`` (resident weights plus the KV cache at ``ctx_label``) is the only
+    honest cost when the sweep varies the model quantization, since all quants of
+    one model share a KV geometry. Then ``ctx_mib``, ``weights_mib`` and
+    ``size`` (bpw(ctk) + bpw(ctv)) as the last resort. Frontier points are solid
+    black on every metric but the last.
     """
     for key, label in (
         ("vram_mib", f"VRAM (MiB) @ {ctx_label}"),
@@ -1128,9 +988,8 @@ def _cost_axis(runs: list[dict], ctx_label: str = "256k") -> tuple[str, str, str
 def _x_range(runs: list[dict], cost_key: str) -> tuple[float, float]:
     """X-axis range with 5% padding on both sides.
 
-    Not anchored at 0: once the model weights are in the cost, every point sits
-    at some tens of GiB and a zero-based axis would squeeze the whole sweep into
-    a sliver at the right edge.
+    Not anchored at 0: with the model weights in the cost every point sits at
+    tens of GiB and a zero-based axis would squeeze the sweep into a sliver.
     """
     costs = [r[cost_key] for r in runs]
     lo, hi = min(costs), max(costs)
@@ -1138,25 +997,21 @@ def _x_range(runs: list[dict], cost_key: str) -> tuple[float, float]:
     return max(0.0, lo - pad), hi + pad
 
 
-# Plotted statistics: key -> (display label, colour). Mean / 99.9% KLD read
-# lower-is-better and top-1 / same-sampled / perplexity / speed
-# higher-is-better, but nothing branches on that: the frontier is the mean-KLD
-# one on every chart (see _stat_frontier).
+# Plotted statistics: key -> (display label, colour). Nothing branches on
+# lower-vs-higher-is-better: the frontier is the mean-KLD one on every chart
+# (see _stat_frontier).
 STAT_STYLE = {
     "mean": ("Mean KLD", "#e74c3c"),
     "p999": ("99.9% KLD", "#9b59b6"),
     "ppl_cor": ("Cor(ln(PPL(Q)), ln(PPL(base)))", "#2980b9"),
     "top1": ("Top-1 (%)", "#e67e22"),
-    # Sits next to top1 in the fixed hue order; #c2185b is the only candidate
-    # that clears the CVD and normal-vision floors against carrot (ΔE 19.4
-    # deutan / 22.7 normal) without colliding with any other slot.
+    # The only candidate that clears the CVD and normal-vision floors against
+    # carrot without colliding with any other slot.
     "coll": ("Same sampled (%)", "#c2185b"),
-    # Speed is the one cost-like stat here, and it never shares a chart with the
-    # accuracy ones, so it takes a deliberately neutral slate rather than
-    # competing for a hue in the sequence above.
+    # Never shares a chart with the accuracy stats, so it takes a neutral slate
+    # rather than competing for a hue in the sequence above.
     "speed": ("Speed (tok/s)", "#546e7a"),
 }
-# Run-dict key holding the ± tolerance for stats that have one.
 # Plot titles (h2 in HTML, figure title in SVG). Legend/dataset labels stay
 # the short STAT_STYLE names.
 STAT_TITLE = {
@@ -1191,20 +1046,15 @@ _REFERENCE_LINES = (
 def _reference_subsets(runs: list[dict]) -> list[tuple[str, str, list[dict]]]:
     """The ``f16`` guide lines worth drawing over *runs*, as (key, name, subset).
 
-    Each connects the runs whose K (or V) cache is exact, in cost order, so a
-    sweep that varies both the model and the cache can be read as "what does
-    this model cost at an untouched KV cache?" against the solid frontier's
-    "what does it cost at the best cache quant?".
+    Each connects the runs whose K (or V) cache is exact, in cost order: what
+    does this model cost at an untouched KV cache, against the solid frontier's
+    best cache quant?
 
-    A subset covering every plotted run traces the main series itself -- which
-    is what happens whenever the sweep leaves the cache at f16/f16 and varies
-    something else, a model-quant sweep being the obvious case -- and a v=f16
-    subset equal to the k=f16 one is that same line twice.  Either way the extra
-    dataset only stacks a duplicate point on top of an existing one, and since
-    Chart.js' ``nearest`` mode returns *every* dataset sharing the pixel, each
-    duplicate becomes another identical row under the cursor.  Drop them -- but
-    when the two coincide the survivor is renamed, since it holds both sides
-    exact and calling it the K line alone would understate it.
+    A subset covering every plotted run traces the main series itself, and a
+    v=f16 subset equal to the k=f16 one is that line twice. Chart.js' ``nearest``
+    mode returns *every* dataset sharing a pixel, so a duplicate becomes another
+    identical row under the cursor: drop them, renaming the survivor when the two
+    coincide since it holds both sides exact.
     """
     plotted = [r for r in runs if not r.get("aborted")]
     out: list[tuple[str, str, list[dict]]] = []
@@ -1226,14 +1076,9 @@ def _guide_frontier(
     subset: list[dict], cost_key: str, exclude: frozenset[int] | set[int] = frozenset()
 ) -> list[dict]:
     """The Pareto frontier *within* a guide subset, by the rule the report's own
-    frontier uses (:func:`_stat_frontier`), in cost order.
-
-    Joining every run of the subset instead makes the line zigzag: two models at
-    nearly the same VRAM rarely have the same KLD, so it walks up and down
-    between them rather than tracing the best of them -- which is precisely what
-    the solid line beside it does, and what it is there to be compared against.
-    The runs it drops are still plotted; they belong to the main series too.
-    """
+    frontier uses (:func:`_stat_frontier`), in cost order. Joining every run of
+    the subset instead makes the line zigzag between models at nearly the same
+    VRAM."""
     eligible = [r for r in subset if not r.get("aborted") and id(r) not in exclude]
     ids = _stat_frontier(eligible, cost_key)
     return [r for r in subset if id(r) in ids]
@@ -1258,14 +1103,10 @@ FRONTIER_STAT = "mean"
 def _stat_frontier(candidate_runs: list[dict], cost_key: str) -> set[int]:
     """The report's Pareto frontier: lowest mean KLD at each cost.
 
-    Grouped by cost so that equal-cost runs compete; runs without a mean KLD
-    are skipped.
-
-    This one set is marked on *every* chart, which is why the other plots show
-    points beyond their own optimum -- the fastest run at a given cost need not
-    be the most accurate one. That is deliberate: the frontier answers "which
-    run should I use?", a question about output quality, and each other plot
-    then shows what that choice costs on its own axis.
+    Grouped by cost so equal-cost runs compete; runs without a mean KLD are
+    skipped. This one set is marked on *every* chart, which is why the other
+    plots show points beyond their own optimum: the frontier answers "which run
+    should I use?", and each other plot shows what that choice costs.
     """
     from collections import defaultdict
 
@@ -1363,24 +1204,18 @@ def generate_html(
     n_parallel: int = 4,
     ctx_label: str = "256k",
 ) -> str:
-    # Cost metric for the frontier and x-axis: weights + KV cache if the log
-    # records both, KV cache or weights alone if only one, else bpw.
     cost_key, x_axis_label, _ = _cost_axis(runs, ctx_label)
 
-    # "Same sampled p" is optional (patched llama-perplexity only): drop the
-    # column entirely rather than showing one full of blanks. Likewise the
-    # weight columns, which need the `# model:` provenance.
+    # "Same sampled p" and the weight columns are optional: drop the column
+    # rather than show one full of blanks.
     has_coll = any(r.get("coll") is not None for r in runs)
     has_weights = all(r.get("weights_mib") is not None for r in runs)
-    # Any, not all: only the archs with a lazily-read tensor have one, so a sweep
-    # comparing such a model against an ordinary one still wants the column.
+    # Any, not all: only the archs with a lazily-read tensor have one.
     has_lazy = has_weights and any(r.get("lazy_mib") for r in runs)
     author_style = _present_authors(runs)
 
-    # The baseline (KLD rerun against its own logits) is plotted like any
-    # other run and joins the frontier line when it is on the frontier. A
-    # stats-less baseline (old log: the logits-generating run) and the logits
-    # run itself have nothing to plot.
+    # The baseline (KLD rerun) is plotted like any other run. A stats-less
+    # baseline (old log) and the logits run itself have nothing to plot.
     sorted_runs = sorted(
         (
             r
@@ -1391,7 +1226,7 @@ def generate_html(
         key=lambda r: r[cost_key],
     )
 
-    # ---- Pareto frontiers (separate per stat; group by cost so equal-cost runs compete) ----
+    # ---- Pareto frontiers ----
     baseline_run = next((r for r in runs if r.get("baseline")), None)
     speed_cutoff = (
         baseline_run["speed"] * speed_cutoff_factor
@@ -1407,22 +1242,18 @@ def generate_html(
     ]
 
     frontier = _stat_frontier(eligible_runs, cost_key)
-    # A second frontier over the tail-less runs alone, for the sidebar. It is
-    # not a subset of the first: dropping the runs that spend bytes on an f16
-    # exact tail lets a cheaper quant win a cost that a tailed run used to own,
-    # so this marks runs the combined frontier never did.
+    # A second frontier over the tail-less runs alone, for the sidebar. Not a
+    # subset of the first: dropping the runs that spend bytes on an f16 tail lets
+    # a cheaper quant win a cost that a tailed run used to own.
     frontier_notail = _stat_frontier(
         [r for r in eligible_runs if not _has_tail(r)], cost_key
     )
     # Same again over what a mainline build can actually run: a stock quant and
-    # no exact tail, since --kv-tail-tokens is a beellama flag too. So this is
-    # stricter than the "deselect non-stock quants" button, which tests the
-    # quants alone.
+    # no exact tail, since --kv-tail-tokens is a beellama flag too.
     frontier_stock = _stat_frontier(
         [r for r in eligible_runs if _is_stock(r) and not _has_tail(r)], cost_key
     )
-    # Runs that fail the speed cutoff (used by the per-stat plots, whose
-    # frontier semantics are per-stat rather than the combined KLD one).
+    # Runs that fail the speed cutoff, for the per-stat plots.
     slow_ids = {
         id(r)
         for r in runs
@@ -1431,9 +1262,8 @@ def generate_html(
         and r["speed"] < speed_cutoff
     }
 
-    # A run is suboptimal if it's NOT on either frontier, OR if it's too slow.
-    # The baseline and logits runs are excluded: they are not frontier
-    # candidates but must not be greyed out in the table either.
+    # A run is suboptimal if it is on neither frontier, or too slow. The baseline
+    # and logits runs are excluded: not candidates, but never greyed out either.
     suboptimal_ids = {
         id(r)
         for r in runs
@@ -1445,9 +1275,7 @@ def generate_html(
                 suboptimal_ids.add(id(r))
 
     # ---- selection: every plotted run gets an id the page can address ----
-    # The logits run is left out: it has no point on any chart, so there is
-    # nothing to select. Default selection is the frontier, i.e. what "select
-    # none" then "select frontier" would give.
+    # The logits run is left out: it has no point on any chart.
     selectable = [r for r in runs if not r.get("logits")]
     for n, r in enumerate(selectable):
         r["uid"] = n
@@ -1517,11 +1345,6 @@ def generate_html(
         )
 
     # ---- chart datasets ----
-    # Every point carries ``_frontier``: whether its label survives the
-    # "hide labels of non-frontier points" toggle. The combined KLD log chart
-    # hides labels via the shared mean/p999 suboptimal set (historical
-    # behaviour); the per-stat linear charts hide everything not on that
-    # stat's own frontier (or too slow).
     def _point(r, key, clamp_log, tol_key):
         y = r[key]
         if clamp_log and y <= 0:
@@ -1529,9 +1352,8 @@ def generate_html(
         return {
             "x": r[cost_key],
             "y": y,
-            # The run this point stands for. Selection is per run, so the same
-            # id appears in every chart and on the table row, and one click
-            # anywhere repaints all of them.
+            # Selection is per run: the same id appears in every chart and on
+            # the table row, so one click anywhere repaints all of them.
             "_id": r["uid"],
             "_label": r["plot_label"],
             "_speed": r["speed"],
@@ -1540,14 +1362,9 @@ def generate_html(
         }
 
     def _marks(rs, color):
-        """Per-point marker styling.
-
-        ``_full``/``_faint`` are the selected and deselected colours of each
-        point; the page picks between them at draw time from the live
-        selection, which is why they are arrays here and not a single colour.
-        One hue per author when the sweep has several (and one shape per author
-        past the fourth); otherwise the series keeps its stat colour.
-        """
+        """Per-point marker styling: ``_full``/``_faint`` are the selected and
+        deselected colours, resolved per point by the page at draw time -- hence
+        arrays. One hue per author, one shape per author past the fourth."""
         colors = [
             author_style[_author(r["model_ref"])].color if author_style else color
             for r in rs
@@ -1605,13 +1422,9 @@ def generate_html(
         return f"rgba({r_}, {g_}, {b_}, 0.35)"
 
     def _build_datasets(stat_keys, clamp_log, combined):
-        """Datasets for one chart over ``stat_keys``.
-
-        The split is structural -- which points the frontier *line* joins --
-        and fixed at build time. How a point *looks* is not: its colour and its
-        label follow the live selection, which the page resolves per point
-        through ``_full``/``_faint`` and ``_id``.
-        """
+        """Datasets for one chart over ``stat_keys``. Which points the frontier
+        *line* joins is fixed here; how a point looks follows the live selection,
+        resolved per point by the page."""
         hidden = suboptimal_ids if combined else slow_ids
         guides = _reference_subsets(sorted_runs)
         ds = []
@@ -1632,7 +1445,6 @@ def generate_html(
             solid = _series_label(label, FRONTIER_QUALIFIER if guides else "")
             ds.append(_line_ds(solid, best_pts, color, best_rs))
             ds.append(_sub_ds(solid, sub_pts, color, sub_rs))
-        # Extra lines: k=f16 (dashed) and v=f16 (dotted)
         for subset_key, subset_name, subset in guides:
             dash_pat = {"k=f16": [6, 3], "v=f16": [2, 3]}[subset_key]
             guide_runs = _guide_frontier(subset, cost_key, slow_ids)
@@ -1647,9 +1459,8 @@ def generate_html(
                     line_rs.append(r)
                 if not pts:
                     continue
-                # Named in the legend, next to the solid series it shadows:
-                # a dashed line running below the frontier is unreadable
-                # otherwise.
+                # Named in the legend, next to the solid series it shadows: a
+                # dashed line running below the frontier is unreadable otherwise.
                 ds.append(
                     _line_ds(
                         _series_label(label, subset_name),
@@ -1677,10 +1488,10 @@ def generate_html(
             )
         return ds
 
-    # Compute y-axis range so smallest non-zero point sits at 1/3 from bottom
-    # (a zero/negative KLD clamps to y=1e-10 and shoots out of plot).
-    # The baseline is ignored for the range: its near-zero measured KLD would
-    # drag the bottom of the log scale far below every other point.
+    # Y-axis range of the log chart, so the smallest non-zero point sits 1/10
+    # from the bottom (a zero/negative KLD clamps to y=1e-10 and leaves the plot).
+    # The baseline is ignored: its near-zero KLD would drag the bottom of the log
+    # scale far below every other point.
     max_y = max(
         r[key]
         for key in ["mean", "p999"]
@@ -1695,7 +1506,6 @@ def generate_html(
     )
     import math
 
-    # Position min_nonzero at 1/10 from bottom of log scale (90% down):
     # (log(min_nonzero) - log(y_min)) / (log(max_y) - log(y_min)) = 0.1
     log_max = math.log10(max_y)
     log_min = math.log10(min_nonzero)
@@ -1753,8 +1563,7 @@ def generate_html(
                 "datasets": _build_datasets([key], False, False),
             }
         )
-    # Short tooltip name + unit suffix for percent-scale stats (the series
-    # label of ppl_cor is too long for a tooltip prefix).
+    # Short tooltip name + unit suffix for percent-scale stats.
     TOOLTIP_NAME_UNIT = {
         "top1": ("Top-1", "%"),
         "coll": ("Same sampled", "%"),
@@ -1785,7 +1594,7 @@ def generate_html(
                 "tooltipLabel": tt_name,
                 "unit": tt_unit,
                 # Every other chart appends the run's speed to its tooltip; on
-                # the speed chart that is the y value all over again.
+                # the speed chart that is the y value again.
                 "showSpeed": key != "speed",
                 "datasets": _build_datasets([key], False, False),
             }
@@ -1806,7 +1615,7 @@ def generate_html(
             f'  <h2 class="chart-title">{_esc(d["title"])}</h2>\n'
             '  <div class="chart-box">\n'
             # Beside the rotated Y title, and under the X one: each pair zooms
-            # its own axis and leaves the other alone.
+            # its own axis.
             '    <div class="zoom-y">'
             + zoom_btn(cid, "y", "in", "Zoom in on Y (this plot)")
             + zoom_btn(cid, "y", "out", "Zoom out on Y (this plot)")
@@ -1820,7 +1629,6 @@ def generate_html(
             "</div>\n"
         )
 
-    # Chunk count — same for all non-baseline runs
     n_chunks = next(
         (r["n_chunks"] for r in sorted_runs if r.get("n_chunks", 0) > 0), None
     )
@@ -2022,8 +1830,7 @@ var CHART_BY_ID = {};
 
 // The one piece of state everything else reads: which runs are selected.
 // A deselected run keeps its point (faint, unlabelled) and its table row
-// (grey); it is dimmed, never hidden, so the shape of the sweep is preserved.
-// Default = the frontier, i.e. "select none" followed by "select frontier".
+// (grey), so the shape of the sweep is preserved.
 var SELECTED = new Set(FRONTIER);
 function isSelected(pt) { return pt && SELECTED.has(pt._id); }
 
@@ -2041,8 +1848,8 @@ function drawExtras(chart, def) {
       for (var p = 0; p < pts.length; p++) {
         var pt = pts[p];
         if (pt._tol === null || pt._tol === undefined) continue;
-        // A deselected point is dimmed to near-invisible; a full-strength
-        // bracket left hanging over it would be the loudest thing on the plot.
+        // A full-strength bracket over a dimmed point would be the loudest
+        // thing on the plot.
         if (!isSelected(pt)) continue;
         var xPix = xScale.getPixelForValue(pt.x);
         var yHi = yScale.getPixelForValue(pt.y + pt._tol);
@@ -2056,7 +1863,7 @@ function drawExtras(chart, def) {
     }
   }
   // Point labels: only for selected runs, and only while "hide all labels" is
-  // off. Hiding labels does not dim anything -- the two are separate controls.
+  // off. Hiding labels does not dim anything.
   if (!HIDE_ALL_LABELS) {
     ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
     ctx.textAlign = 'center';
@@ -2076,7 +1883,6 @@ function drawExtras(chart, def) {
     }
   }
   ctx.restore();
-  // Baseline annotation — bottom-right corner
   if (def.baselineNote && BASELINE_LABEL) {
     ctx.save();
     ctx.font = '12px -apple-system, BlinkMacSystemFont, sans-serif';
@@ -2090,9 +1896,8 @@ function drawExtras(chart, def) {
 }
 
 // ---------------------------------------------------------------------------
-//  Framing. The X axis is shared: it means the same VRAM on every chart, so
-//  every X change -- wheel, drag, button, reset -- goes through setXRange and
-//  lands on all of them at once. Y is each plot's own, in its own units.
+//  Framing. The X axis is shared, so every X change -- wheel, drag, button,
+//  reset -- goes through setXRange and lands on all plots at once. Y is local.
 // ---------------------------------------------------------------------------
 function setXRange(min, max) {
   charts.forEach(function(c) {
@@ -2128,8 +1933,7 @@ function zoomY(chart, def, factor, center) {
 
 function attachZoomPan(canvas, chart, def) {
   // Reset restores the range the plot was generated with, not one recomputed
-  // from whatever is on screen. Kept on the chart so the sidebar can reframe
-  // every plot at once.
+  // from what is on screen. Kept on the chart so the sidebar can reframe all.
   chart.resetView = function() {
     chart.options.scales.x.min = X_MIN;
     chart.options.scales.x.max = X_MAX;
@@ -2138,8 +1942,7 @@ function attachZoomPan(canvas, chart, def) {
     chart.update('none');
   };
 
-  // The wheel zooms both axes of the plot under the cursor -- and, because X is
-  // shared, the X axis of every other plot with it.
+  // The wheel zooms both axes of the plot under the cursor, X on every plot.
   canvas.addEventListener('wheel', function(e) {
     e.preventDefault();
     var rect = canvas.getBoundingClientRect();
@@ -2151,7 +1954,6 @@ function attachZoomPan(canvas, chart, def) {
     zoomX(factor, xScale.getValueForPixel(e.clientX - rect.left));
   }, { passive: false });
 
-  // Drag to pan
   var isPanning = false;
   var panStartX, panStartY, panXMin, panXMax, panYMin, panYMax;
 
@@ -2206,7 +2008,6 @@ function attachZoomPan(canvas, chart, def) {
     }
   });
 
-  // Double-click resets this plot's Y and the shared X.
   canvas.addEventListener('dblclick', function() {
     chart.resetView();
     setXRange(X_MIN, X_MAX);
@@ -2214,7 +2015,7 @@ function attachZoomPan(canvas, chart, def) {
 }
 
 // Marker colour is resolved per point at draw time, so one repaint reflects
-// the current selection everywhere without rebuilding any dataset.
+// the selection everywhere without rebuilding any dataset.
 function markColor(c) {
   var ds = c.dataset, i = c.dataIndex;
   if (!ds._full) return undefined;
@@ -2234,8 +2035,8 @@ CHART_DEFS.forEach(function(def) {
     options: {
       responsive: true,
       // Chart.js hands onClick the elements for the active interaction mode;
-      // ask explicitly as well, so a build whose defaults differ still only
-      // toggles when the pointer is genuinely over a marker.
+      // ask explicitly too, so a build whose defaults differ still toggles only
+      // when the pointer is over a marker.
       onClick: function(e, els) {
         var hit = (els && els.length) ? els : chart.getElementsAtEventForMode(
           e, 'nearest', { intersect: true }, true);
@@ -2255,9 +2056,9 @@ CHART_DEFS.forEach(function(def) {
           }
         },
         tooltip: {
-          // A guide line can legitimately re-plot a point the main series also
-          // carries (an f16/f16 run sits on both), and 'nearest' hands us every
-          // dataset sharing the pixel. Show each distinct point once.
+          // A guide line can re-plot a point the main series also carries (an
+          // f16/f16 run sits on both) and 'nearest' hands us every dataset
+          // sharing the pixel; show each distinct point once.
           filter: function(item, index, items) {
             for (var i = 0; i < index; i++) {
               if (items[i].raw._label === item.raw._label &&
@@ -2319,8 +2120,7 @@ CHART_DEFS.forEach(function(def) {
 });
 
 // The +/- pairs beside each axis label: one axis at a time, X across all plots.
-// A click is a 10% step -- fine enough to creep up on a crowded region, and an
-// exact inverse of its opposite, so a click each way returns to where you were.
+// A click is a 10% step, an exact inverse of its opposite.
 var ZOOM_STEP = 0.9;
 document.querySelectorAll('.zoom-btn').forEach(function(b) {
   b.addEventListener('click', function() {
@@ -2361,9 +2161,8 @@ function setSelection(ids, on) {
 }
 
 // One rule for a group and for a lone point: select only when nothing in the
-// set is selected, otherwise clear it. On a group that is the required
-// grey -> unticked -> black -> unticked cycle; on a single run it is a plain
-// selected <-> deselected flip.
+// set is selected, otherwise clear it. On a group that gives the required
+// grey -> unticked -> black -> unticked cycle.
 function toggle(ids) {
   var none = ids.every(function(i) { return !SELECTED.has(i); });
   setSelection(ids, none);
@@ -2421,12 +2220,8 @@ def _frontier_groups(
     """Return (frontier_ids, suboptimal_ids); see :func:`_stat_frontier`.
 
     The baseline (KLD rerun) is a frontier candidate like any other run; the
-    stats-less logits run is dropped, as are aborted and too-slow runs. The
-    speed cutoff is still derived from the baseline. ``cost_key`` is the run
-    field ranked along the x-axis (``size`` bpw, or ``ctx_mib`` when the model
-    is recognised).
+    stats-less logits run is dropped, as are aborted and too-slow runs.
     """
-    # Only consider runs that are not too slow
     baseline_run = next((r for r in runs if r.get("baseline")), None)
     speed_cutoff = None
     if baseline_run and baseline_run["speed"] is not None:
@@ -2461,8 +2256,7 @@ def generate_plot_svg(
     sorted_runs = sorted(runs, key=lambda r: r[cost_key])
     sorted_runs = [r for r in sorted_runs if not r.get("aborted")]
 
-    # The baseline is a frontier candidate like any other run; the stats-less
-    # logits run is never plotted.
+    # The baseline is a frontier candidate like any other run.
     frontier, _ = _frontier_groups(sorted_runs, cost_key=cost_key)
 
     sorted_runs = [r for r in sorted_runs if not r.get("logits")]
@@ -2474,8 +2268,7 @@ def generate_plot_svg(
     ax.set_yscale("log")
     ax.set_xlim(*_x_range(sorted_runs, cost_key))
 
-    # Y range: same logic as chart.js (baseline ignored: its near-zero
-    # measured KLD would drag the bottom of the log scale far down)
+    # Y range: same logic as chart.js, baseline ignored.
     max_y = max(
         r[key]
         for key in ["mean", "p999"]
@@ -2518,7 +2311,6 @@ def generate_plot_svg(
             if id(r) not in frontier or id(r) in suboptimal_ids
         ]
 
-        # Sort by size for connected line
         best_pts.sort(key=lambda p: p[0])
 
         if best_pts:
@@ -2544,7 +2336,6 @@ def generate_plot_svg(
             ys = [p[1] for p in sub_pts]
             ax.scatter(xs, ys, color=color, alpha=0.25, s=20, zorder=3)
 
-        # Labels
         for pt_list, alpha in [(best_pts, 1.0), (sub_pts, 0.4)]:
             for x, y, r in pt_list:
                 if id(r) in suboptimal_ids and alpha < 1:
@@ -2572,7 +2363,6 @@ def generate_plot_svg(
                         zorder=10,
                     )
 
-    # Extra lines: k=f16 (dashed), v=f16 (dotted)
     for subset_key, subset_name, subset in guides:
         dash_style = _MPL_REF_DASH[subset_key]
         subset_runs_list = _guide_frontier(subset, cost_key)
@@ -2603,7 +2393,6 @@ def generate_plot_svg(
                 zorder=4,
             )
 
-    # Baseline annotation
     baseline_label = next(
         (r["plot_label"] for r in sorted_runs if r.get("baseline")), None
     )
@@ -2639,10 +2428,8 @@ def generate_stat_svg(
     speed_cutoff_factor: float = 0.33,
     ctx_label: str = "256k",
 ) -> str:
-    """Generate a linear-Y SVG plot of a single stat (mean / p999 / top1 /
-    ppl_cor / speed) vs size using matplotlib. Stats with a tolerance (top1,
-    coll) get error-bar tick brackets. The frontier is per-stat (Top-1 and
-    Perplexity: higher is better)."""
+    """Linear-Y SVG plot of a single stat vs size. Stats with a tolerance get
+    error-bar tick brackets; the frontier is per-stat."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -2682,9 +2469,8 @@ def generate_stat_svg(
     ax.set_title(STAT_TITLE[key], fontsize=12)
     ax.set_xlim(*_x_range(sorted_runs, cost_key))
 
-    # Linear Y range; include tolerance whiskers when present. Only the KLD
-    # stats floor at 0; percent-scale stats (ppl_cor) auto-range on the data
-    # like the tolerance stats do.
+    # Linear Y range, tolerance whiskers included. Only the KLD stats floor at
+    # 0; percent-scale stats auto-range on the data.
     lo = min(r[key] - (r.get(tol_key) or 0) for r in sorted_runs)
     hi = max(r[key] + (r.get(tol_key) or 0) for r in sorted_runs)
     span = hi - lo or abs(hi) * 0.1 or 1.0
@@ -2749,7 +2535,6 @@ def generate_stat_svg(
             zorder=4,
         )
 
-    # Labels: frontier points bold, others faint
     for pt_list, alpha in [(best_pts, 1.0), (sub_pts, 0.4)]:
         for x, y, r in pt_list:
             ax.annotate(
@@ -2764,7 +2549,6 @@ def generate_stat_svg(
                 zorder=10,
             )
 
-    # Extra lines: k=f16 (dashed), v=f16 (dotted)
     for subset_key, subset_name, subset in guides:
         dash_style = _MPL_REF_DASH[subset_key]
         pts = sorted(
@@ -2819,7 +2603,7 @@ def generate_markdown(
     n_parallel: int = 4,
     ctx_label: str = "256k",
 ) -> str:
-    """Generate a Markdown report with table and SVG plots (image ref + xref).
+    """Markdown report with table and SVG plots (image ref + xref).
 
     ``extra_plots`` is a list of (title, path) for the per-stat linear SVGs."""
     cost_key, _, frontier_marker = _cost_axis(runs, ctx_label)
@@ -2847,8 +2631,7 @@ def generate_markdown(
         lines.append(f"**Chunks per run:** {n_chunks}")
         lines.append("")
 
-    # "Same sampled p" is optional (patched llama-perplexity only): drop the
-    # column entirely rather than showing one full of blanks.
+    # "Same sampled p" is optional: drop the column rather than show blanks.
     has_coll = any(r.get("coll") is not None for r in runs)
     has_weights = all(r.get("weights_mib") is not None for r in runs)
     has_lazy = has_weights and any(r.get("lazy_mib") for r in runs)
@@ -2935,7 +2718,6 @@ def generate_markdown(
                 lines.append(f"![{title}]({p})")
                 lines.append("")
 
-    # Note about speed cutoff
     baseline_run = next((r for r in runs if r.get("baseline")), None)
     if baseline_run and baseline_run["speed"] is not None:
         pct = speed_cutoff_factor * 100
@@ -3061,7 +2843,6 @@ def main():
     )
     args = ap.parse_args()
 
-    # Auto-detect GitHub repo from git remote
     repo = args.repo
     branch = args.branch or "main"
     repo_root: Path | None = None
@@ -3081,7 +2862,6 @@ def main():
                 )
                 if m:
                     repo = m.group(1)
-                    # Auto-detect branch too
                     br = subprocess.run(
                         ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                         capture_output=True,
@@ -3092,7 +2872,6 @@ def main():
                     if br.returncode == 0 and br.stdout.strip() != "HEAD":
                         branch = br.stdout.strip()
 
-    # Find git repo root to compute repo-relative paths for embedded URLs
     with contextlib.suppress(OSError):
         toplevel = subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
@@ -3131,11 +2910,9 @@ def main():
             r["speed_pct"] = None
 
     runs_unfiltered = runs
-    # The baseline and the logits run survive every filter: the first is the
-    # KLD zero and the 100% speed reference the rest are read against, the
-    # second is what pinned the weights. Labels are not recomputed either --
-    # they describe the whole log, which keeps a filtered report comparable
-    # with the full one and keeps --whitelist matching against the same names.
+    # The baseline and the logits run survive every filter: the first is the KLD
+    # zero and the 100% speed reference, the second is what pinned the weights.
+    # Labels are not recomputed: they describe the whole log.
     ctk = {v.lower() for v in args.cache_type_k or ()}
     ctv = {v.lower() for v in args.cache_type_v or ()}
     authors = {v.lower() for v in args.author or ()}
@@ -3152,9 +2929,8 @@ def main():
                 and _selected(r, ctk, ctv, authors)
             )
         ]
-    # The baseline and the logits run are kept unconditionally above, so an
-    # empty *selection* still leaves them behind; a report of nothing but the
-    # reference has no plot to draw (its y-range is taken over the others).
+    # A report of nothing but the reference has no plot to draw (its y-range is
+    # taken over the others).
     if not any(not r.get("logits") and not r.get("baseline") for r in runs):
         print(
             "No KLD runs to report"
@@ -3199,8 +2975,8 @@ def main():
     md_path = Path(prefix + ".md")
     plot_path = Path(prefix + ".log-kld.svg")
 
-    # Compute repo-relative POSIX paths for embedded URLs (so raw.githubusercontent.com
-    # URLs include any subdirectory the .md lives in, e.g. "perplexity/").
+    # Repo-relative POSIX paths for embedded URLs, so raw.githubusercontent.com
+    # URLs include any subdirectory the .md lives in.
     def _repo_rel(p: Path) -> str:
         abs_p = p.resolve()
         if repo_root is not None:
@@ -3213,7 +2989,6 @@ def main():
     html_repo_rel = _repo_rel(html_path)
     plot_repo_rel = _repo_rel(plot_path)
 
-    # Generate HTML
     chart_js_src = _fetch_chart_js()
     speed_cutoff_factor = args.speed_cutoff
     html = generate_html(
@@ -3227,18 +3002,17 @@ def main():
     html_path.write_text(html)
     print(f"\nHTML -> {html_path}")
 
-    # Generate Markdown + SVG
     svg = generate_plot_svg(
         runs, speed_cutoff_factor=speed_cutoff_factor, ctx_label=ctx_label
     )
     plot_path.write_text(svg)
     print(f"SVG  -> {plot_path}")
 
-    # Extra per-stat linear SVGs: mean KLD, 99.9% KLD, Top-1, Perplexity, speed
+    # Extra per-stat linear SVGs.
     extra_plots: list[tuple[str, Path]] = []
     stat_keys = ["mean", "p999", "top1", "ppl_cor", "speed"]
-    # Optional stat (patched llama-perplexity only). Left out of the list
-    # entirely when absent, so no "skipped" line is printed for old logs.
+    # Optional stat (patched llama-perplexity only). Left out entirely when
+    # absent, so no "skipped" line is printed for old logs.
     if any(r.get("coll") is not None for r in runs):
         stat_keys.insert(stat_keys.index("top1") + 1, "coll")
     for key in stat_keys:

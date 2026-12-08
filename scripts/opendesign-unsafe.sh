@@ -1,25 +1,19 @@
 #!/bin/bash
-# Run OpenDesign's local daemon with full access to the whole host
-# (development/debugging only; on Windows this is the only path, because
-# bubblewrap does not exist there).
-#
-# There is no sandbox here: no bubblewrap namespace, no filesystem confinement,
-# no GitHub policy, and the host's /run, SSH agents, Docker sockets and GPU
-# devices are all reachable. --no-git is refused rather than silently ignored,
-# because with full host access no PATH/env guard can hold and starting an
-# unrestricted session after the caller asked for a block is worse than not
-# starting at all.
+# Run OpenDesign's daemon with full access to the whole host (development and
+# debugging only; on Windows this is the only path, since bubblewrap does not
+# exist there). No sandbox, no GitHub policy: /run, SSH agents, Docker sockets
+# and GPU devices are all reachable. --no-git is refused rather than ignored.
 #
 # Usage: opendesign-unsafe.sh <dir|-> [--bind <dir>] [--ro-bind <dir>]
 #                             [--port <n>] [-- od-args...]
-#   --bind / --ro-bind are accepted for argument compatibility with the
-#   sandboxed launcher and ignored with a warning: nothing is confined, so
-#   "bound" is meaningless. --port and forwarded args work as they do there.
+#   --bind / --ro-bind are accepted for compatibility with the sandboxed
+#   launcher and ignored with a warning: nothing is confined. --port and
+#   forwarded args work as they do there.
 set -o errexit
 set -o nounset
 
 if [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
-  # Align bash's ~ with the home dir that node/pi use.
+  # Align bash's ~ with the home dir node/pi use.
   export HOME="$USERPROFILE"
 fi
 
@@ -116,17 +110,13 @@ case "$PORT" in
     ;;
 esac
 
-# OpenDesign's shared state root: the same ~/.od the sandboxed launcher binds, so
-# one set of projects, credentials and settings serves every workspace. See
-# scripts/opendesign-bwrap.sh for why it is not per-workspace state.
+# Same ~/.od the sandboxed launcher binds; see that script for why it is shared.
 OD_STATE="$HOME/.od"
 mkdir -p "$OD_STATE/installation" "$OD_STATE/agent-home" \
   "$OD_STATE/cache" "$OD_STATE/config" "$OD_STATE/data" "$OD_STATE/state" "$OD_STATE/tmp"
 
-# Same guard as the sandboxed launcher: one state root means one daemon, and two
-# writing the same app.sqlite is a corruption risk. See that script for why the
-# -r test comes before the read. Where there is no /proc, the glob matches
-# nothing, fails -r, and the loop is a no-op.
+# One state root means one daemon: two writing the same app.sqlite corrupt it.
+# Without /proc the glob matches nothing, fails -r, and the loop is a no-op.
 for env_file in /proc/[0-9]*/environ; do
   [ -r "$env_file" ] || continue
   if { tr '\0' '\n' <"$env_file"; } 2>/dev/null | grep -qx "OD_DATA_DIR=$OD_STATE"; then
@@ -142,9 +132,8 @@ while IFS= read -r var; do
   unset "$var"
 done < <(env | grep -oE '^(OD_|OPEN_DESIGN)[^=]+')
 
-# Same Pi setup as the sandboxed launcher (and as pi-unsafe.sh, whose job of
-# linking the packaged Pi tree into ~/.pi is not needed here: the host already
-# has whatever the normal Pi launcher left behind).
+# Same Pi setup as the sandboxed launcher. pi-unsafe.sh's linking of the packaged
+# Pi tree into ~/.pi is not needed: the normal Pi launcher left it behind.
 mkdir -p "$HOME/.pi/agent/sessions"
 bash "$SCRIPT_DIR/inject-pi-extensions.sh"
 

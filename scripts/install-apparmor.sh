@@ -1,17 +1,13 @@
 #!/bin/bash
 # Install the AppArmor profile required by bwrap-pi.sh into /etc/apparmor.d/bwrap.
 #
-# Ubuntu 23.10+ restricts unprivileged user namespaces: bwrap needs an AppArmor
-# profile granting `userns` to run without root. This script is a no-op on
-# systems without that restriction.
+# Ubuntu 23.10+ restricts unprivileged user namespaces: bwrap needs a profile
+# granting `userns` to run without root. Overwrites Ubuntu's stock profile
+# (which covers /usr/bin/bwrap only) with the same profile plus a `bwrap-local`
+# one for this project's pixi environments; dpkg will then report the file as
+# locally modified on apparmor upgrades. No-op without the restriction.
 #
-# Ubuntu ships a stock /etc/apparmor.d/bwrap covering /usr/bin/bwrap only.
-# This script overwrites it with the same stock profile plus a `bwrap-local`
-# profile covering the bwrap installed in this project's pixi environments.
-# Note: dpkg will report the file as locally modified on apparmor upgrades.
-#
-# Run via `pixi run install-apparmor`. Uses sudo when not running as root:
-# interactive password prompt locally, passwordless on GitHub Actions.
+# Uses sudo when not running as root.
 set -o errexit
 set -o nounset
 
@@ -26,9 +22,8 @@ REPO="$(realpath "$(dirname "$0")/..")"
 PROFILE=/etc/apparmor.d/bwrap
 
 # The attachment pattern is quoted: AppArmor reads it as one token, so a repo
-# checked out under a path with a space (`…/Pathfinder 2/…`) would otherwise
-# produce a profile it cannot parse — and bwrap would then be refused userns
-# with no hint that the profile is the broken file.
+# path with a space would produce a profile it cannot parse, and bwrap would be
+# refused userns with no hint that the profile is the broken file.
 CONTENT="abi <abi/4.0>,
 include <tunables/global>
 

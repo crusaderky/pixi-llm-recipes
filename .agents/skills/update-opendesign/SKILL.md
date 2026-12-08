@@ -1,18 +1,14 @@
 ---
 name: update-opendesign
-description: Update the opendesign conda recipe to the latest OpenDesign release — bump the source tag pin and its archive SHA-256, re-sync the pnpm pin the lockfile demands, re-validate the bundled resource trees and the native/Node-24 boundary, rebuild the design env and run the empty-environment smoke test. Use when asked to "update opendesign", "bump OpenDesign", "update the OpenDesign recipe", or "update the design environment".
+description: Update the opendesign conda recipe to the latest OpenDesign release — bump the source tag pin and its archive SHA-256, re-sync the pnpm pin the lockfile demands, re-validate the bundled resource trees, rebuild the design env and run the smoke tests. Use when asked to "update opendesign", "bump OpenDesign", or "update the design environment".
 compatibility: Requires network access to github.com (git ls-remote, gh api) and codeload.github.com (the source archive, for its SHA-256). Rebuild and smoke test need Linux x86-64 and `ss` from iproute2. Designed for the pixi-llm-recipes project.
 allowed-tools: Bash Read Edit
 ---
 
-`pixi-recipes/opendesign/` is a **source** recipe. It unpacks a release tag's tarball, runs
-`pnpm install --frozen-lockfile`, builds `@open-design/daemon` and the static Next.js export,
-compiles `better-sqlite3` from pinned source with the conda toolchain, and installs the daemon,
-`apps/web/out` and ten bundled resource trees under `${PREFIX}/opt/opendesign` (960 MiB at
-`open-design-v0.27.0`). That is upstream's own `deploy/Dockerfile` reproduced without Docker and
-without Electron, so **a version bump moves the build script's assumptions, not just a string**.
-Node 24 is the only runtime dependency; there is no `pnpm` at runtime and nothing is downloaded
-when `od` starts.
+`pixi-recipes/opendesign/` is a **source** recipe that reproduces upstream's
+`deploy/Dockerfile` without Docker and without Electron, so **a version bump moves the build
+script's assumptions, not just a string**. Node 24 is the only runtime dependency; nothing is
+downloaded when `od` starts.
 
 ## What a bump touches
 
@@ -37,20 +33,18 @@ Leave alone: `build.number` (stays `0`), `package.name`, `source.target_director
 > / `draft` releases are skipped unless the current pin is itself one.
 
 > ⚠ **The SHA-256 is computed, never copied.** Download the archive from the exact URL the recipe
-> fetches and hash it. Release bodies and third-party mirrors do not carry GitHub's archive
-> digest, and GitHub regenerates these tarballs — a stale digest silently fails the build, a
-> guessed one silently packages something nobody reviewed.
+> fetches and hash it: GitHub regenerates these tarballs, so a stale digest fails the build and a
+> guessed one packages something nobody reviewed.
 
 > ⚠ **`pnpm_version` comes from the same tag, never independently.** `pnpm install
 > --frozen-lockfile` accepts only the `packageManager` pnpm that matches the committed
-> `pnpm-lock.yaml`. Bumping it alone, or keeping the old one because the recipe "works locally",
-> breaks the next clean build.
+> `pnpm-lock.yaml`.
 
 > ⚠ **Never weaken a tripwire to make a build pass.** The recipe fails on purpose at: the
 > resource-tree count cross-check against `BUNDLED_RESOURCE_TREES`, the empty-installed-tree
 > check, the `require("better-sqlite3")` ABI probe run after all cleanup, and the smoke test's
-> "no pnpm / node-gyp / gcc / make / python in the prefix" assertion. Each one exists because the
-> failure mode it catches is silent. Fix the recipe to match upstream; report the drift.
+> "no pnpm / node-gyp / gcc / make / python in the prefix" assertion. Fix the recipe to match
+> upstream; report the drift.
 
 > ⚠ **A version bump changes pins, not code.** Do not touch `build.sh`,
 > `scripts/smoke-opendesign.sh` or `pixi.toml` unless Phase 2/4/5 shows a real interface break,
@@ -58,10 +52,9 @@ Leave alone: `build.number` (stays `0`), `package.name`, `source.target_director
 
 > ⚠ **`better-sqlite3` stays compiled from pinned source.** The
 > `npm_config_build_from_source=true pnpm --filter @open-design/daemon rebuild better-sqlite3`
-> step is deliberate: `prebuild-install`'s Debian tarball is not covered by the lockfile's
-> integrity hash. Never "fix" a link error by dropping that step, and never export
-> `npm_config_build_from_source` globally — `sharp` treats any non-empty value as a request to
-> compile itself too.
+> step is required: `prebuild-install`'s Debian tarball is not covered by the lockfile's
+> integrity hash. Never export `npm_config_build_from_source` globally — `sharp` treats any
+> non-empty value as a request to compile itself too.
 
 ## Phase 1 — the target version
 
@@ -73,8 +66,8 @@ gh api repos/nexu-io/open-design/releases \
   --jq '.[0:6][] | "\(.tag_name) prerelease=\(.prerelease) draft=\(.draft) published=\(.published_at)"'
 ```
 
-Then read the release notes of **every** version between the current pin and the candidate — not
-just the candidate's. What matters for this recipe:
+Then read the release notes of **every** version between the current pin and the candidate.
+What matters for this recipe:
 
 - a new or renamed **bundled resource root** (`BUNDLED_RESOURCE_TREES`);
 - a **Node or pnpm** bump (`engines.node`, `packageManager`);
@@ -100,9 +93,7 @@ node -e 'const d=require(process.argv[1]+"/apps/daemon/package.json");
 sed -n '/const BUNDLED_RESOURCE_TREES = \[/,/^] as const;/p' "$SRC/tools/pack/src/resources/index.ts"
 ```
 
-Diff what actually moved between the two tags instead of eyeballing the release page — the archive
-is ~190 MB, so pull the individual files this recipe's assumptions live in rather than extracting
-the previous tag too:
+Diff the files this recipe's assumptions live in, rather than extracting the previous tag too:
 
 ```bash
 RAW=https://raw.githubusercontent.com/nexu-io/open-design
@@ -115,13 +106,13 @@ for f in package.json deploy/Dockerfile tools/pack/src/resources/index.ts \
 done
 ```
 
-`apps/daemon/src/server.ts` (~850 KB) is not in that loop: the checklist below is what proves its
-contract (`STATIC_DIR`, `OD_DATA_DIR`, `PLUGIN_PREVIEWS_ROUTE`, the `/api/*` routes the smoke test
-hits) still holds, and the release notes are what explain anything that moved.
+`apps/daemon/src/server.ts` is not in that loop; the checklist below proves its contract
+(`STATIC_DIR`, `OD_DATA_DIR`, `PLUGIN_PREVIEWS_ROUTE`, the `/api/*` routes the smoke test
+hits).
 
-Then run the **interface checklist** against the extracted tag. These are the exact names
-`build.sh` and `scripts/smoke-opendesign.sh` depend on; anything it prints is a real break to be
-fixed in Phase 4, not something to hope the build survives:
+Run the **interface checklist** against the extracted tag. These are the exact names
+`build.sh` and `scripts/smoke-opendesign.sh` depend on; anything it prints is a real break to
+fix in Phase 4:
 
 ```bash
 while read -r file pattern; do
@@ -156,24 +147,20 @@ sed -n '/declare -a RESOURCE_TREES=(/,/^)/p' \
   "$REPO/pixi-recipes/opendesign/build.sh" | grep -cE '^\s+"[^"]+:[^"]+"$'
 ```
 
-`runtimes/defs/pi.ts` matters beyond the checklist: that is how OpenDesign runs the agent — it
-probes with `pi --version` + `pi --list-models` and drives the conversation with `pi --mode rpc`.
-If that file changes, the `pi --list-models` line in
-`.github/workflows/opendesign.yml` and in Phase 5 still proves the wiring, so read the diff
-rather than assuming it holds.
+`runtimes/defs/pi.ts` is how OpenDesign runs the agent: it probes with `pi --version` +
+`pi --list-models` and drives the conversation with `pi --mode rpc`. If that file changes, read
+the diff; the `pi --list-models` line in `.github/workflows/opendesign.yml` and in Phase 5
+proves the wiring.
 
 ## Phase 3 — edit `recipe.yaml`
 
 `version:` (no prefix), `sha256:`, `pnpm_version:` if it moved, the `nodejs >=X,<Y` range in **both**
 `requirements.build` and `requirements.run` if `engines.node` moved, and refresh the commented
-`upstream_reported_version:` line so the tag↔version mapping stays documented rather than
-re-derived. Keep every comment and the field order.
+`upstream_reported_version:` line. Keep every comment and the field order.
 
-`pixi.lock` does **not** move for a path-recipe pin bump — verified: changing `version:` leaves
-`conda_source: opendesign[cfc7824e] @ pixi-recipes/opendesign` byte-identical, and `pixi lock`
-answers "already up-to-date". Only a `pixi.toml` change re-locks, and then do it with the pixi
-version CI pins (`.github/workflows/*.yml`: `v0.81.0`) — a newer local pixi rewrites the whole
-lockfile, which the last lockfile regeneration had to undo.
+`pixi.lock` does **not** move for a path-recipe pin bump. Only a `pixi.toml` change re-locks,
+and then with the pixi version CI pins (`.github/workflows/*.yml`: `v0.81.0`) — a newer local
+pixi rewrites the whole lockfile.
 
 ## Phase 4 — `build.sh`, only where the interface moved
 
@@ -190,11 +177,11 @@ lockfile, which the last lockfile regeneration had to undo.
 A **new** native module means all three of: trim its unloadable platform payload, keep whatever
 its loader needs, and extend the ABI probe so the shipped addon is proven under the build's Node.
 
-`scripts/smoke-opendesign.sh` is the acceptance contract, so a renamed endpoint (`/api/skills`,
+`scripts/smoke-opendesign.sh` is the acceptance contract: a renamed endpoint (`/api/skills`,
 `/api/design-systems`, `/api/design-templates`, `/api/craft`, `/api/prompt-templates`,
 `/api/plugins`, `/api/plugin-previews/manifest.json`), a changed `<title>`, or a daemon that
-starts writing into `HOME` shows up there. Update the script only for a genuine rename, and say so
-in the report.
+starts writing into `HOME` shows up there. Update the script only for a genuine rename, and say
+so in the report.
 
 ## Phase 5 — rebuild and smoke
 
@@ -212,30 +199,27 @@ du -sh .pixi/envs/design/opt/opendesign                  # 960 MiB at 0.27.0, ~1
 ```
 
 - `pixi install -e design` **is safe from the bwrap sandbox**, unlike `-e agents`: the host
-  `~/.pi` file binds land in the **agents** prefix only, so nothing inside `.pixi/envs/design`
-  is un-unlinkable during the env sync. Never run `-e agents` from the sandbox (see `update-all`).
-- The smoke test runs the daemon with `env -i`, an empty `HOME` and a fresh `OD_DATA_DIR`, so a
-  pass proves the package is self-sufficient: Node 24, the `opendesign` symlink target, the static UI's
-  title, all six resource endpoints non-empty, every bundled plugin's absolute source path
-  existing, a non-empty plugin-preview manifest, `OD_DATA_DIR/app.sqlite` created, nothing written
-  into `HOME`, the listener bound to `127.0.0.1` only, and the port freed by `SIGTERM`.
+  `~/.pi` file binds land in the **agents** prefix only.
+- The smoke test runs the daemon with `env -i`, an empty `HOME` and a fresh `OD_DATA_DIR`,
+  so a pass proves the package is self-sufficient.
 - Installed tree must contain **no** build tool: `pnpm`, `node-gyp`, `gcc`, `g++`, `cc`, `make`,
-  `python`, `python3` under `.pixi/envs/design/bin` all fail the smoke test. A new build dep
-  that leaked into `run:` shows up here and nowhere else.
+  `python`, `python3` under `.pixi/envs/design/bin` all fail the smoke test.
 - If the tree crosses ~1 GiB, the first lever is
-  `…/onnxruntime-node/bin/napi-v3/linux/arm64` (34 MiB, unloadable on an x86-64-only package) —
-  `build.sh` says so in its comment. Do not trim licenses/notices or anything under `linux`.
+  `…/onnxruntime-node/bin/napi-v3/linux/arm64` (34 MiB, unloadable on an x86-64-only package).
+  Do not trim licenses/notices or anything under `linux`.
 - Native payload trim after install:
   `ls .pixi/envs/design/opt/opendesign/apps/daemon/node_modules/.pnpm/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v3`
   must list `linux` alone.
 
 ## Phase 6 — CI and report
 
-`.github/workflows/opendesign.yml` runs the same commands plus **both** smoke tests with `locked: true`,
-so CI is the referee: the packaged-tree one, and the sandboxed launcher one (after `install-apparmor`),
-which is also where a broken mount order, a missing `--no-git` unset or a launcher that leaks past
-Ctrl-C shows up. The job then checks that `opendesign-unsafe` refuses `--no-git`. After pushing: `gh pr checks --watch` (or `gh run watch <id>`); on a design failure read
-the install step first — a lockfile or pixi-version mismatch looks exactly like a build failure.
+`.github/workflows/opendesign.yml` runs the same commands plus **both** smoke tests with
+`locked: true`, so CI is the referee: the packaged-tree one, and the sandboxed launcher one
+(after `install-apparmor`), which is also where a broken mount order, a missing `--no-git` unset
+or a launcher that leaks past Ctrl-C shows up. The job then checks that `opendesign-unsafe`
+refuses `--no-git`. After pushing: `gh pr checks --watch` (or `gh run watch <id>`); on a design
+failure read the install step first — a lockfile or pixi-version mismatch looks exactly like a
+build failure.
 
 ```
 ## OpenDesign updated
@@ -249,5 +233,4 @@ the install step first — a lockfile or pixi-version mismatch looks exactly lik
 - CI: <run conclusion>
 ```
 
-When nothing moved, say so explicitly: "already at latest — `open-design-v0.27.0` is the newest
-stable tag and the pin matches it; no effective change". Finish with `pixi r lint`.
+When nothing moved, say so explicitly. Finish with `pixi r lint`.

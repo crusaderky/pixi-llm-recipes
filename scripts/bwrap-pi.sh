@@ -1,46 +1,24 @@
 #!/bin/bash
-# Run Pi with read/write permissions in pwd and no access anywhere else
-# Needs an AppArmor profile at /etc/apparmor.d/bwrap; install it with
-# `pixi run install-apparmor` (see scripts/install-apparmor.sh).
-#
-# NVIDIA GPUs are passed through when the host has the driver loaded
-# (/dev/nvidia* are dev-bound through the fresh --dev /dev), so CUDA builds
-# and llama.cpp GPU runs work from inside the sandbox.
+# Run Pi with read/write permissions in pwd and no access anywhere else.
+# Needs an AppArmor profile at /etc/apparmor.d/bwrap (`pixi run install-apparmor`).
 #
 # Usage: bwrap-pi.sh <dir|-> [--no-git] [--bind <dir>] [--ro-bind <dir>] ... [-- pi-args...]
-#   --bind <dir>    exposes the directory read-write; --ro-bind <dir> the same
-#   directory read-only. Both take a host path and are applied as both the
-#   source and the destination, so the sandbox path matches the host path.
-#   Git/GitHub access is ON by default under a non-destructive policy: fetch/pull,
-#   fast-forward pushes and gh reads/creation work, as does editing an issue or PR
-#   in place (gh issue edit / gh pr edit) and your own last comment
-#   (gh issue/pr comment --edit-last); force-push, remote branch/ref
-#   deletion, deleting any post and editing releases are blocked.
-#   --no-git binds no GitHub credential at all — that is its enforcement — and
-#   switches git's network transport and gh off as a UX layer.
-#   GitHub authentication is https + the gh token only: ssh keys/sockets are
-#   never bound in (an agent/key is an unscopeable full-write credential), and
-#   the host's /run is hidden behind a tmpfs (it holds live ssh-agent sockets
-#   and the docker sockets — root-equivalent escapes; AF_UNIX connect() works
-#   across read-only mounts, so hiding them requires the tmpfs). Only
-#   /run/systemd/resolve is re-exposed afterwards: /etc/resolv.conf is a symlink
-#   into it on systemd hosts, and its sockets carry no privilege.
-#   Forwarded args are read from _FWD_ARGS env var (base64-encoded, null-separated,
-#   set by the scripts/pi wrapper) or, as a fallback, from positional args $2 onward
-#   (for direct `pixi r pi -- <args>` invocations).
-#   Herdr's control channel is host-only (its socket is under ~/.config/herdr, and
-#   /home is a tmpfs here), so the HERDR_* control variables are unset and
-#   pi-subagents' `machine: "local"` fails before it can try to open a tab.
-#   There is no display either (/run and /tmp are tmpfs, so the compositor's
-#   socket is unreachable), so WAYLAND_DISPLAY/DISPLAY are dropped and Pi is
-#   pointed at OSC 52: herdr's client runs on the host and writes the real
-#   clipboard from that escape sequence.
-#   Managed worktrees (PI_SUBAGENTS_WORKTREE_DIR) are pointed at the per-project
-#   ~/.herdr/worktrees dir bound here — the same place the git-worktree skill uses.
-#   Every path here may contain spaces (the workspace, $HOME, the conda prefix,
-#   the pixi root, the herdr worktree dir), so each mount list is a bash ARRAY
-#   expanded as "${array[@]}". A space-joined string would word-split into a
-#   truncated bind, and bwrap creates the truncated path instead of failing.
+#   --bind <dir> and --ro-bind <dir> take a host path used as both source and
+#   destination, so the sandbox path matches the host path.
+#   Forwarded args come from _FWD_ARGS (base64, null-separated, set by
+#   scripts/pi) or from $2 onward for `pixi r pi -- <args>`.
+#
+# GitHub access is on by default under a non-destructive policy: fetch/pull,
+# fast-forward pushes and gh reads/creation work, as does editing an issue or PR
+# in place and your own last comment; force-push, remote branch/ref deletion,
+# deleting any post and editing releases are blocked. --no-git binds no GitHub
+# credential at all — that is its enforcement; the env layers only add UX.
+#
+# /run is a tmpfs because AF_UNIX connect() works across read-only mounts: the
+# tmpfs is what hides live ssh-agent and Docker sockets.
+#
+# Every mount list is a bash ARRAY expanded as "${array[@]}": paths here may
+# contain spaces, and bwrap creates a word-split truncated bind instead of failing.
 set -o errexit
 set -o nounset
 
@@ -49,9 +27,7 @@ if [ $# -eq 0 ]; then
   exit 2
 fi
 
-# DIR stays empty for the throwaway tmpfs workspace and is the resolved real
-# directory otherwise, so every "is this a real workspace?" test below checks it
-# rather than re-reading $1.
+# DIR is empty for the throwaway tmpfs workspace and the resolved real path otherwise.
 DIR=""
 WS_ARGS=()
 if [ "$1" = "-" ]; then
@@ -59,8 +35,7 @@ if [ "$1" = "-" ]; then
   echo "Use \`pixi run pi <directory>\` to move to a specific directory."
   WS_ARGS=(--tmpfs /tmp/pi --chdir /tmp/pi)
 else
-  # -e: refuse a typo here, naming the workspace, rather than letting bwrap fail
-  # later on a source path the caller cannot tell apart from one of its binds.
+  # -e: plain realpath canonicalises a nonexistent path and exits 0.
   DIR="$(realpath -e "$1" 2>/dev/null)" || {
     echo "bwrap-pi.sh: no such workspace directory: $1" >&2
     exit 2
@@ -69,10 +44,7 @@ else
 fi
 
 
-# Decode forwarded args from env var (base64 encoded, null-separated).
-# Avoids pixi shell-parser mangling of single-quote characters.
-# Falls back to positional args ($2 onward) when _FWD_ARGS is not set,
-# for direct `pixi r pi -- <args>` invocations that bypass scripts/pi.
+# _FWD_ARGS avoids pixi shell-parser mangling of single-quote characters.
 FWD_ARGS=()
 if [ -n "${_FWD_ARGS:-}" ]; then
   while IFS= read -r -d '' arg; do
@@ -83,8 +55,6 @@ elif [ $# -ge 2 ]; then
   FWD_ARGS=("${@:2}")
 fi
 
-# Parse --bind / --ro-bind <dir> pairs and --no-git flags from forwarded args.
-# Accumulated as arrays, not strings, so a bound path may contain spaces.
 EXTRA_BINDS=()
 EXTRA_RO_BINDS=()
 NO_GIT=false
@@ -97,18 +67,15 @@ while [ $i -lt ${#FWD_ARGS[@]} ]; do
       echo "bwrap-pi.sh: $arg needs a directory" >&2
       exit 2
     fi
-    # -e is what makes this a check: plain realpath canonicalises a path that
-    # does not exist and exits 0, so a mistyped --bind target used to reach
-    # bwrap and fail there with an unnamed "source path" error.
+    # -e: plain realpath canonicalises a nonexistent path and exits 0.
     ABS_BIND="$(realpath -e "${FWD_ARGS[$((i + 1))]}" 2>/dev/null)" || {
       echo "bwrap-pi.sh: $arg: no such path: ${FWD_ARGS[$((i + 1))]}" >&2
       exit 2
     }
     if [ "$arg" = "--ro-bind" ]; then
       EXTRA_RO_BINDS+=(--ro-bind "$ABS_BIND" "$ABS_BIND")
-      # The workspace bind is applied after these and wins inside itself, so a
-      # read-only request pointing at the workspace or something inside it comes
-      # out read-write. Warn rather than let that pass silently.
+      # The workspace bind wins inside itself, so a read-only request for the
+      # workspace or anything inside it comes out read-write.
       if [ -n "${DIR:-}" ]; then
         case "$ABS_BIND/" in
           "$DIR"/*)
@@ -130,25 +97,18 @@ while [ $i -lt ${#FWD_ARGS[@]} ]; do
   fi
 done
 
-# Git/GitHub credentials: bound read-only, and https-only. ~/.gitconfig and
-# ~/.config/git carry identity and behaviour; ~/.config/gh carries the gh
-# token (read-only — gh does not need to write it: run `gh auth refresh` from
-# your own shell when it expires, and it also keeps the agent from adding gh
-# aliases, which the policy wrapper cannot see through). Nothing else: no
-# ~/.ssh, no ~/.git-credentials, no ssh-agent socket — ssh keys are unscopeable
-# full-write credentials, so the sandbox pushes over https through the
-# `gh auth git-credential` helper instead. --no-git drops all of it.
+# GitHub credentials: read-only, https-only. No ~/.ssh, ~/.git-credentials or
+# ssh-agent socket — an ssh key is an unscopeable full-write credential — so
+# pushes go through the `gh auth git-credential` helper. --no-git drops all of it.
 GIT_BINDS=()
 if [ "$NO_GIT" = false ]; then
   for p in "$HOME/.config/git" "$HOME/.config/gh"; do
     [ -e "$p" ] && GIT_BINDS+=(--ro-bind "$p" "$p")
   done
   [ -f "$HOME/.gitconfig" ] && GIT_BINDS+=(--ro-bind "$HOME/.gitconfig" "$HOME/.gitconfig")
-  # The gh token must be in plain hosts.yml storage: a keyring-stored one
-  # (gh auth login --secure-storage) is invisible here, because the /run
-  # tmpfs below takes the keyring's D-Bus socket with it, and every push
-  # inside the session fails with "could not read Username". Warn now
-  # instead of failing later; `pixi r install-git` migrates the token.
+  # A keyring-stored token (gh auth login --secure-storage) is invisible here:
+  # the /run tmpfs takes the keyring's D-Bus socket with it, and pushes fail
+  # with "could not read Username". `pixi r install-git` migrates it.
   if [ -f "$HOME/.config/gh/hosts.yml" ] \
      && grep -q 'user:' "$HOME/.config/gh/hosts.yml" \
      && ! grep -q 'oauth_token' "$HOME/.config/gh/hosts.yml"; then
@@ -159,23 +119,14 @@ if [ "$NO_GIT" = false ]; then
   fi
 fi
 
-# GitHub policy layer (scripts/git-guards: the git/gh PATH wrappers plus the
-# hooks/ symlink farm over hook-dispatch). Present in every mode; there is no
-# flag that re-enables destructive activity.
-#   default:   non-destructive policy — git/gh work, but force-push, remote
-#              ref/branch deletion, deleting any post and editing releases are
-#              blocked (guard wrappers on PATH + the pre-push policy hook).
-#   --no-git:  no GitHub credential is bound (above) — that is the enforcement:
-#              without a token or key there is nothing to write with. The env
-#              layers below only add UX (git's network transport off, gh pointed
-#              at an empty config); they are not load-bearing.
-# $GUARD_BIN is bound read-only at the bottom of the bwrap invocation — after
-# the workdir bind, so it stays read-only even when the workspace is this repo.
+# GitHub policy layer (scripts/git-guards: git/gh PATH wrappers plus the hooks/
+# symlink farm over hook-dispatch). Present in every mode; no flag re-enables
+# destructive activity. $GUARD_BIN is bound read-only after the workdir bind, so
+# it stays read-only even when the workspace is this repo.
 GUARD_BIN="$(cd "$(dirname "$0")/git-guards" && pwd)"
 HOOKS_DIR="$GUARD_BIN/hooks"
-# DNS: /etc/resolv.conf is a symlink into /run/systemd/resolve on systemd
-# hosts, so the /run tmpfs below would break name resolution. Re-expose that
-# one directory (resolver sockets only, no privilege).
+# /etc/resolv.conf is a symlink into /run/systemd/resolve on systemd hosts, so
+# the /run tmpfs would break name resolution. Resolver sockets carry no privilege.
 RESOLV_BIND=()
 [ -d /run/systemd/resolve ] && RESOLV_BIND=(--ro-bind /run/systemd/resolve /run/systemd/resolve)
 
@@ -185,9 +136,8 @@ if [ "$NO_GIT" = true ]; then
   POLICY_ARGS+=(--setenv GIT_ALLOW_PROTOCOL file)
   POLICY_ARGS+=(--setenv GIT_TERMINAL_PROMPT 0)
   POLICY_ARGS+=(--setenv GH_CONFIG_DIR /tmp/pi-gh-empty)
-  # No credential carrier may survive into this mode: environment tokens, the
-  # ssh/askpass hooks, and GIT_CONFIG_* (a host shell can carry an
-  # http.<url>.extraheader Authorization there).
+  # No credential carrier may survive: environment tokens, ssh/askpass hooks and
+  # GIT_CONFIG_* (a host shell can carry an http.<url>.extraheader Authorization).
   POLICY_ARGS+=(--unsetenv SSH_AUTH_SOCK)
   POLICY_ARGS+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN)
   POLICY_ARGS+=(--unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
@@ -195,21 +145,17 @@ if [ "$NO_GIT" = true ]; then
   POLICY_ARGS+=(--unsetenv GIT_ASKPASS --unsetenv SSH_ASKPASS --unsetenv GIT_SSH_COMMAND)
 else
   POLICY_ARGS+=(--setenv PI_GIT_GUARD restricted)
-  # core.hooksPath for this session only (like a -c flag): the host's own git
-  # config is never touched. hook-dispatch carries the pre-push policy and
-  # delegates every other hook name to the repository's own hooks. The git
-  # wrapper re-injects these on every invocation, so the agent cannot drop them
-  # by rewriting its environment.
+  # core.hooksPath for this session only, like a -c flag. hook-dispatch carries
+  # the pre-push policy and delegates every other hook name to the repository's
+  # own hooks. The git wrapper re-injects these on every invocation.
   POLICY_ARGS+=(--setenv GIT_CONFIG_COUNT 1)
   POLICY_ARGS+=(--setenv GIT_CONFIG_KEY_0 core.hooksPath)
   POLICY_ARGS+=(--setenv GIT_CONFIG_VALUE_0 "$HOOKS_DIR")
 fi
 
-# Expose NVIDIA CUDA devices when the host driver is loaded. --dev /dev
-# starts a fresh /dev, so every /dev/nvidia* node must be dev-bound through.
-# /dev/nvidia-uvm is created on demand by the setuid nvidia-modprobe helper;
-# without it CUDA initialisation fails even with the other nodes present.
-# No-op on hosts without an NVIDIA driver.
+# --dev /dev starts a fresh /dev, so every /dev/nvidia* node must be dev-bound
+# through. /dev/nvidia-uvm is created on demand by the setuid nvidia-modprobe
+# helper; without it CUDA initialisation fails even with the other nodes present.
 CUDA_BINDS=()
 if [ -e /dev/nvidiactl ]; then
   command -v nvidia-modprobe > /dev/null 2>&1 && nvidia-modprobe -u -c=0 || true
@@ -217,20 +163,17 @@ if [ -e /dev/nvidiactl ]; then
     [ -c "$d" ] || [ -b "$d" ] || continue
     CUDA_BINDS+=(--dev-bind "$d" "$d")
   done
-  # Driver metadata, used by nvidia-smi for its version line; harmless if absent.
+  # Driver metadata for nvidia-smi's version line.
   [ -d /proc/driver/nvidia ] && CUDA_BINDS+=(--ro-bind /proc/driver/nvidia /proc/driver/nvidia)
 fi
 
 _PIXI_ROOT="$(dirname "$(dirname "$PIXI_EXE")")"  # Typically ~/.pixi
 _CONDA_PREFIX="$CONDA_PREFIX"
 
-# If the working directory is a git worktree, bind the main repository's .git
-# directory read-write so git can read shared objects and update worktree admin
-# files (refs, locks) without exposing the main worktree's checked-out files.
+# A git worktree needs the main repository's .git read-write to read shared
+# objects and update worktree admin files.
 WORKTREE_BINDS=()
 HERDR_WORKTREE_BINDS=()
-# --setenv args for pi-subagents' managed worktrees (see the Herdr worktree
-# branch below); empty unless that branch binds a host-visible worktree root.
 HERDR_WT_ENV=()
 if [ -n "$DIR" ]; then
   if GD="$(git -C "$DIR" rev-parse --git-dir 2>/dev/null)" \
@@ -242,12 +185,9 @@ if [ -n "$DIR" ]; then
     fi
   fi
 
-  # Herdr worktrees must survive this sandbox. Only expose the project-specific
-  # worktree directory when DIR is the root of an actual Git checkout. Keep this
-  # bind when DIR is already a worktree too: the current-worktree bind alone
-  # would not expose persistent siblings. Derive the project name from its path
-  # instead of treating the worktree name as a new project; the target path is
-  # unchanged.
+  # Bind the project-specific Herdr worktree root only when DIR is a Git
+  # checkout root — including when DIR is itself a worktree, since the
+  # current-worktree bind does not expose persistent siblings.
   if GIT_ROOT="$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null)" \
      && [ "$GIT_ROOT" = "$DIR" ]; then
     HERDR_WORKTREES="$HOME/.herdr/worktrees"
@@ -263,14 +203,12 @@ if [ -n "$DIR" ]; then
     HERDR_WORKTREE_DIR="$HERDR_WORKTREES/$HERDR_PROJECT"
     mkdir -p "$HERDR_WORKTREE_DIR"
     HERDR_WORKTREE_BINDS=(--bind "$HERDR_WORKTREE_DIR" "$HERDR_WORKTREE_DIR")
-    # pi-subagents' managed worktrees (`worktree: true`) default to
-    # {dirname(repoRoot)}/worktrees, which no bind reaches, so `git worktree add`
-    # fails there. Point them at the bound per-project dir: it appends
-    # basename(repoRoot) itself, so the leaf lands under $HERDR_WORKTREE_DIR and is
-    # host-visible and durable. Only set when that bind exists — an unbound root
-    # would be created in the /home tmpfs and silently lost with the sandbox. From
+    # pi-subagents' `worktree: true` defaults to {dirname(repoRoot)}/worktrees,
+    # which no bind reaches. It appends basename(repoRoot) itself, so the leaf
+    # lands under $HERDR_WORKTREE_DIR. Set only alongside that bind: an unbound
+    # root would be created in the /home tmpfs and lost with the sandbox. From
     # inside a worktree the built path is the checkout itself, which pi-subagents
-    # rejects as unsafe; create siblings by hand as the git-worktree skill says.
+    # rejects as unsafe.
     HERDR_WT_ENV=(--setenv PI_SUBAGENTS_WORKTREE_DIR "$HERDR_WORKTREES")
   fi
 fi
@@ -305,54 +243,38 @@ function cleanup {
 }
 trap cleanup EXIT
 
-# Unset all PIXI_*/CONDA_* and the pixi-activation env vars
+# Unset all PIXI_*/CONDA_* and the pixi-activation env vars.
 while IFS= read -r var; do
   unset "$var"
 done < <(env | grep -oE '^(PIXI_|CONDA_)[^=]+')
 unset INIT_CWD XML_CATALOG_FILES GSETTINGS_SCHEMA_DIR
 
-# Herdr's control channel is host-only: its socket lives under ~/.config/herdr (or a
-# named session's folder) and /home is a tmpfs here, so an inherited
-# HERDR_SOCKET_PATH points at nothing. Dropping the control variables makes
-# pi-subagents' `machine: "local"` fail as "not in Herdr" before it tries to open
-# a tab — the honest cause — instead of reporting the (running) server as stopped,
-# and keeps the herdr skill's HERDR_ENV=1 precondition from claiming a control
-# channel this sandbox does not have. The socket must never be bound: `pane
-# send-keys`/`pane read` would be arbitrary control of every host pane.
+# Herdr's control channel is host-only: its socket lives under ~/.config/herdr
+# and /home is a tmpfs here, so an inherited HERDR_SOCKET_PATH points at nothing.
+# Dropping the variables makes `machine: "local"` fail as "not in Herdr" before
+# it tries to open a tab. Never bind the socket: `pane send-keys`/`pane read`
+# would be arbitrary control of every host pane.
 unset HERDR_ENV HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_TAB_ID \
       HERDR_SOCKET_PATH HERDR_CLIENT_SOCKET_PATH
 
-# Clipboard: no display is reachable here (/run and /tmp are tmpfs), yet an
-# inherited WAYLAND_DISPLAY/DISPLAY would make Pi believe otherwise. It would
-# then spawn wl-copy/xclip/xsel — all of which fail to connect — and report
-# "Clipboard unavailable" instead of falling back to OSC 52, which it only emits
-# for headless or remote sessions. Dropping the display variables makes the
-# sandbox honestly headless, and PI_CLIPBOARD_OSC52 pins the fallback even if a
-# future Pi changes that heuristic. Herdr's client (host side) captures the OSC
-# 52 write and puts it on the real clipboard; a plain terminal would do the same
-# or ignore it, never worse than the failure.
+# No display is reachable here (/run and /tmp are tmpfs), yet an inherited
+# WAYLAND_DISPLAY/DISPLAY would make Pi spawn wl-copy/xclip/xsel and report
+# "Clipboard unavailable" instead of emitting OSC 52. PI_CLIPBOARD_OSC52 pins the
+# fallback; herdr's host-side client turns the escape sequence into a real
+# clipboard write.
 unset WAYLAND_DISPLAY DISPLAY
 export PI_CLIPBOARD_OSC52=1
 
-# pi-intercom setup note:
-# ~/.pi/agent/intercom is a fresh tmpfs per sandbox: the pi-intercom broker, its unix
-# socket, and all of its runtime state stay private to this sandbox. Sessions inside the
-# same sandbox (pi and all its pi-subagents children) can message each other;
-# independent sandboxes or unsandboxed pi instances on the host cannot be reached.
-# Parallel sandboxes don't conflict: each has its own broker on its own private socket.
-# Note: --ro-bind $_CONDA_PREFIX must be after the workspace bind.
-# The caller's read-only binds ($EXTRA_RO_BINDS) go BEFORE "${WS_ARGS[@]}", like
-# --bind does: the workspace bind is applied last, so it stays writable even
-# when a --ro-bind path is its ancestor — `--ro-bind ..` exposes sibling
-# directories read-only while the project stays writable. Read-only requests
-# inside the workspace are therefore shadowed (warned about above).
-# The flip side, for both flags: binding an ancestor of something the sandbox
-# already binds detaches that earlier mount, so bind the directory you want,
-# never the parent of $HOME or of $CONDA_PREFIX.
-# When setting pixi-llm-recipes as the project root for the bind,
-# re-bind $CONDA_PREFIX as read-only after it's bound as read-write.
-# Same for $GUARD_BIN: after "${WS_ARGS[@]}", so the policy files stay read-only
-# even when the workspace is this repo (which would bind them read-write).
+# ~/.pi/agent/intercom is a fresh tmpfs per sandbox, so the pi-intercom broker
+# and its socket are private: sessions in one sandbox can message each other,
+# host instances and other sandboxes cannot.
+#
+# Mount order. The workspace bind is applied last, so it stays writable even
+# when a --ro-bind path is its ancestor; read-only requests inside the workspace
+# are shadowed. Binding an ancestor of something already bound detaches that
+# earlier mount, so bind the directory wanted, never the parent of $HOME or
+# $CONDA_PREFIX. --ro-bind $_CONDA_PREFIX and $GUARD_BIN come after
+# "${WS_ARGS[@]}" so they stay read-only even when the workspace is this repo.
 
 bwrap \
   --ro-bind / / \

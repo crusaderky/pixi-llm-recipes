@@ -1,20 +1,17 @@
 #!/bin/bash
-# `pi` wrapper — run `cd <workspace> && pi <extra args>` from anywhere.
-#
-# Installed to ~/.local/bin as a symlink to this script by `pixi r install`
-# so it always runs the source tree of this repo.
+# `pi` wrapper: run `pi` with the current directory as workspace from anywhere,
+# against this repo's source tree. Installed to ~/.local/bin by `pixi r install`.
 #
 # Special parameters:
 #   --no-git           Block all GitHub access (credentials are not bound, git
 #                      network transport and gh are disabled).
 #   --bind <dir>       Bind an extra directory read-write. Relative paths are
-#                      made absolute against your cwd BEFORE forwarding, because
-#                      the sandbox task runs with the repo as its cwd.
-#   --ro-bind <dir>    Same as --bind, but read-only inside the sandbox. Takes
-#                      any number of either flag, mixed.
+#                      made absolute against the cwd before forwarding: the
+#                      sandbox task runs with the repo as its cwd.
+#   --ro-bind <dir>    Same as --bind, but read-only inside the sandbox. Either
+#                      flag may be repeated and mixed.
 #   --no-sandbox       Skip the bubblewrap sandbox; route to the `pi-unsafe` task
-#                      (full host access, for development/debugging — no
-#                      GitHub policy applies there, including --no-git).
+#                      (full host access, no GitHub policy, --no-git refused).
 # All other args are forwarded verbatim to pi.
 #
 # Git/GitHub access is on by default under a non-destructive policy (no
@@ -27,9 +24,7 @@ REPO="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
 TASK=pi
 TASK_UNSAFE=pi-unsafe
 
-# --no-sandbox routes to pi-unsafe
-# --bind / --ro-bind paths made absolute (sandbox runs with the repo as its cwd).
-# Consumed args are stripped, rest forwarded verbatim.
+# Consumed args are stripped, the rest forwarded verbatim.
 ARGS=()
 i=1
 while [ "$i" -le $# ]; do
@@ -57,9 +52,7 @@ WORKDIR="$PWD"
 cd "$REPO"
 if [ ${#ARGS[@]} -gt 0 ]; then
   # Assign separately: `export _FWD_ARGS=$(...)` masks a failing base64 under
-  # `set -e`, which would drop every forwarded argument silently. Values are
-  # NUL-separated and base64-encoded, so spaces and quotes in --bind paths or
-  # in pi's own arguments survive the pixi task line intact.
+  # `set -e`, which would drop every forwarded argument silently.
   _b64="$(printf '%s\0' "${ARGS[@]}" | base64 -w0)"
   export _FWD_ARGS="$_b64"
 fi

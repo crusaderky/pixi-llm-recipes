@@ -1,41 +1,24 @@
 #!/bin/bash
-# Stop systemd-oomd from killing the whole login session when a big model is loading.
+# Stop systemd-oomd from killing the whole login session when a big model loads.
 #
-# systemd ships the login session itself as an oomd kill candidate:
-# /usr/lib/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf sets
+# Ubuntu ships /usr/lib/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf
+# with ManagedOOMMemoryPressure=kill and a 50% limit: once the user@<uid>.service
+# subtree stays above 50% with reclaim activity, oomd SIGKILLs a cgroup under it.
+# The candidate is init.scope, where systemd --user runs, so the kill takes
+# gnome-shell, the X server and the model down with it.
 #
-#   [Service]
-#   ManagedOOMMemoryPressure=kill
-#   ManagedOOMMemoryPressureLimit=50%
+# A model trips it, not a leak: page cache is charged to the cgroup that read it
+# and stays charged after that process exits, so a couple of starts hold the
+# session above the limit. No --vram-reserve-mib, quant or context setting avoids it.
 #
-# and per systemd-oomd.service(8) that means: once the memory pressure of the whole
-# user@<uid>.service subtree stays above 50% for the configured duration (20-30s)
-# *with reclaim activity*, oomd sends SIGKILL to every process in one of the cgroups
-# below it. The unit with the property set is not a candidate, but init.scope -- where
-# systemd --user runs -- is a leaf, so it is. Killing it takes every unit in the
-# session down with it: gnome-shell, the X server (which exits cleanly, exit code 0,
-# so it looks like a crash on screen), the terminal, and the model that was loading.
-#
-# What trips it is a model, not a leak. Strata loads ~30 GB into RAM on top of the
-# ~55 GB of GGUF the page cache holds -- page cache is charged to the cgroup that read
-# it and stays charged after that process exits -- so a couple of starts are enough to
-# hold the session above the limit while the kernel keeps reclaiming. None of that is
-# VRAM: no --vram-reserve-mib, quant or context setting avoids it.
-#
-# This writes a drop-in that takes the session out of oomd's hands:
-#
-#   [Service]
-#   ManagedOOMMemoryPressure=auto
-#
-# "auto" means systemd-oomd does not monitor or choose that unit (systemd.resource-
-# control(5)); the kernel's own OOM killer stays the backstop, and it kills a process
-# instead of the session. Undo with:
+# The drop-in sets ManagedOOMMemoryPressure=auto, which makes oomd neither monitor
+# nor choose the unit; the kernel's own OOM killer stays the backstop and kills a
+# process instead of the session. Undo with:
 #
 #   sudo rm /etc/systemd/system/user@.service.d/90-oomd-user-session.conf
 #   sudo systemctl daemon-reload
 #
-# No-op where systemd-oomd is not installed. Run via `pixi run install-oomd` (or
-# `pixi r install`). Uses sudo when not running as root. Idempotent.
+# No-op without systemd-oomd; idempotent; sudo when not already root.
 set -o errexit
 set -o nounset
 
@@ -72,9 +55,8 @@ else
   echo "Installed."
 fi
 
-# Verify: a later-sorting drop-in, or a kill policy on an ancestor slice, would still
-# arm oomd against the session (an ancestor's `kill` makes descendants candidates
-# whatever their own property says).
+# A later-sorting drop-in or a `kill` on an ancestor slice still arms oomd against
+# the session: an ancestor's policy makes descendants candidates regardless.
 SESSION="user@$(id -u).service"
 EFFECTIVE="$($SUDO systemctl show "$SESSION" -p ManagedOOMMemoryPressure --value)"
 ARMED=false

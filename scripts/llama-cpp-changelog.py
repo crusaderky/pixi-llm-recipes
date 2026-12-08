@@ -1,29 +1,21 @@
 #!/usr/bin/env python3
 """Dump a deterministic llama.cpp changelog between two git refs.
 
-Works against any llama.cpp fork (default: the active, uncommented `fork:`
-in the source recipe; override with `--repo owner/name`). Handles both
-upstream `bNNNN` tags and beellama `vX.Y.Z` semver tags (preview releases
-are ignored by default resolution).
+Works against any fork; `--repo owner/name` overrides the default, which is the
+active (uncommented) `fork:` in pixi-recipes/llama-cpp-source/recipe.yaml. Both
+upstream `bNNNN` and beellama `vX.Y.Z` tags are handled; `preview-vX.Y.Z` and
+other pre-releases are ignored.
 
-Resolves defaults from pixi-recipes/llama-cpp-source/recipe.yaml:
-  - from: the `# Last sync with main at <tag>` comment, else the active
-    fork's `version`, else the commented-out `# version:` variant.
-  - to:   the latest upstream release tag of the selected repo.
+Defaults: `from` is the recipe's `# Last sync with main at <tag>` comment, else
+the active fork's `version`, else the commented-out `# version:` variant; `to`
+is the latest stable release tag of the selected repo.
 
-Output (markdown) sections:
-  1. Header (from -> to, dates, counts)
-  2. Tags in range (chronological, with release dates)
-  3. PRs merged in range (number, title, URL, body excerpt)
-  4. Direct commits with no associated PR (short hash, subject, URL)
-
-GitHub access: no `gh` CLI dependency. Uses urllib with an optional
-GITHUB_TOKEN/GH_TOKEN env var for the REST + GraphQL calls (PR section).
-When no token is set, the script falls back to a local commits-only git
-clone (`--filter=tree:0`) cached under
-`~/.cache/llama-cpp-changelog/<owner>-<repo>.git`. Tags, commit subjects, and
-dates are read from git instead of the REST API (no rate limit). The PR
-section is skipped without auth (it requires GraphQL).
+GitHub access needs no `gh` CLI: urllib with an optional GITHUB_TOKEN/GH_TOKEN
+for the REST + GraphQL calls. Without a token the script falls back to a
+commits-only git clone (`--filter=tree:0`) cached under
+`~/.cache/llama-cpp-changelog/<owner>-<repo>.git`; tags, commit subjects and
+dates come from git (no rate limit) and the PR section is skipped, since it
+requires GraphQL.
 
 Usage:
     scripts/llama-cpp-changelog.py [FROM] [TO]
@@ -57,8 +49,7 @@ RECIPE = (
     / "recipe.yaml"
 )
 
-# Upstream uses `bNNNN`; beellama uses `vX.Y.Z`. `preview-vX.Y.Z` and other
-# pre-release tags deliberately do not match.
+# Upstream uses `bNNNN`, beellama `vX.Y.Z`; pre-release tags do not match.
 TAG_RE = re.compile(r"^(b\d+|v\d+\.\d+\.\d+)$")
 
 
@@ -70,12 +61,9 @@ def _tag_key(name: str) -> tuple[int, ...] | None:
 
 
 def _git_cache() -> Path:
-    """Per-fork cache for the commits-only git clone (no-auth fallback).
-
-    Keyed on `owner-repo` — every llama.cpp fork on GitHub is a `llama.cpp`
-    (or similar) repo name, so keying on the name alone would make distinct
-    forks collide on one clone with the wrong `origin`.
-    """
+    """Per-fork cache for the commits-only git clone (no-auth fallback), keyed on
+    `owner-repo`: every llama.cpp fork is named `llama.cpp`, so keying on the
+    name alone would make distinct forks collide on one clone."""
     override = os.environ.get("LLAMA_CPP_CHANGELOG_CACHE")
     if override:
         return Path(override)
@@ -84,14 +72,9 @@ def _git_cache() -> Path:
 
 
 def _adopt_legacy_cache(cache: Path) -> None:
-    """Migrate the pre-owner-keyed clone (`<repo>.git`) when it points at REPO.
-
-    The old key ignored the owner, so the single shared cache ends up holding
-    whichever fork cloned it first (ggml-org upstream on most machines). Adopt
-    it only when its `origin` matches the requested repo, renaming it into the
-    new per-fork path; any other fork's run then clones fresh instead of
-    reading the wrong refs.
-    """
+    """Migrate the pre-owner-keyed clone (`<repo>.git`), which holds whichever
+    fork cloned it first, when its `origin` matches REPO. Any other fork's run
+    then clones fresh instead of reading the wrong refs."""
     legacy = cache.parent / f"{REPO.split('/', 1)[1]}.git"
     if legacy == cache or cache.exists() or not (legacy / "config").exists():
         return
@@ -109,9 +92,6 @@ def _adopt_legacy_cache(cache: Path) -> None:
         legacy.replace(cache)
 
 
-# --------------------------------------------------------------------------- #
-# GitHub API access
-# --------------------------------------------------------------------------- #
 def _urllib_get_json(url: str) -> object:
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -160,9 +140,6 @@ def graphql(query: str) -> dict:
         return json.loads(resp.read())
 
 
-# --------------------------------------------------------------------------- #
-# Git fallback (no GitHub auth) — commits-only cached clone
-# --------------------------------------------------------------------------- #
 def _have_token() -> bool:
     return bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
 
@@ -284,9 +261,6 @@ def _git_compare_commits(from_ref: str, to_ref: str) -> list[dict]:
     return commits
 
 
-# --------------------------------------------------------------------------- #
-# Recipe parsing — default `from`
-# --------------------------------------------------------------------------- #
 def resolve_default_repo() -> str:
     """Active (uncommented) fork from the source recipe, else upstream mainline."""
     try:
@@ -343,9 +317,6 @@ def resolve_default_to() -> str:
     sys.exit(f"No releases found on {REPO}")
 
 
-# --------------------------------------------------------------------------- #
-# Tag / date helpers
-# --------------------------------------------------------------------------- #
 def tag_date(tag: str) -> str | None:
     """Release `created_at` (YYYY-MM-DD) for a tag, else commit committer date."""
     if not _have_token():
@@ -397,9 +368,6 @@ def tags_in_range(from_tag: str, to_tag: str) -> list[str]:
     return out
 
 
-# --------------------------------------------------------------------------- #
-# Compare commits
-# --------------------------------------------------------------------------- #
 def compare_commits(from_ref: str, to_ref: str) -> list[dict]:
     if not _have_token():
         return _git_compare_commits(from_ref, to_ref)
@@ -413,9 +381,6 @@ def compare_commits(from_ref: str, to_ref: str) -> list[dict]:
     return data.get("commits", [])
 
 
-# --------------------------------------------------------------------------- #
-# PRs merged in range (GraphQL, filtered by mergeCommit SHA set)
-# --------------------------------------------------------------------------- #
 def _have_auth() -> bool:
     return bool(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
 
@@ -469,9 +434,6 @@ def fetch_prs(from_date: str, to_date: str, commit_shas: set[str]) -> list[dict]
     return prs
 
 
-# --------------------------------------------------------------------------- #
-# Formatting
-# --------------------------------------------------------------------------- #
 def shorten_body(body: str | None, limit: int = 1200) -> str:
     if not body:
         return "(no description)"
@@ -494,9 +456,6 @@ def fmt_commit(c: dict) -> str:
     return f"- `{sha}` {subj} — {url}"
 
 
-# --------------------------------------------------------------------------- #
-# Main
-# --------------------------------------------------------------------------- #
 def main() -> int:
     ap = argparse.ArgumentParser(description="llama.cpp changelog between two refs.")
     ap.add_argument("from_pos", nargs="?", default=None, help="starting ref")
@@ -540,7 +499,6 @@ def main() -> int:
 
     tags = tags_in_range(from_ref, to_ref)
 
-    # Header
     print(f"## {REPO} changelog: `{from_ref}` ({from_date}) → `{to_ref}` ({to_date})")
     print(f"- Tags in range: {len(tags)}")
     print(f"- Commits in compare: {len(commits)}")
@@ -548,7 +506,6 @@ def main() -> int:
     print(f"- Direct commits (no PR): {len(direct)}")
     print()
 
-    # Tags
     if tags:
         print("### Tags")
         for t in tags:
@@ -556,7 +513,6 @@ def main() -> int:
             print(f"- `{t}` ({d}) — {REPO_URL}/releases/tag/{t}")
         print()
 
-    # PRs
     if prs:
         print("### Pull requests")
         for p in prs:
@@ -567,7 +523,6 @@ def main() -> int:
         print("(none found in range; relying on commit list below)")
         print()
 
-    # Direct commits
     if direct:
         print("### Direct commits (no associated PR)")
         for c in direct:

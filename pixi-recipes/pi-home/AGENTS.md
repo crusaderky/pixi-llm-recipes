@@ -16,6 +16,6 @@ it counts as asking.**
   in the current conversation. If it is not spelled out, ask, and wait for the answer.
 - Reads are always allowed: `gh pr view`, `gh run list`, logs, diffs, blame.
 - The sandbox's `git`/`gh` guards block destructive paths (force-push, ref deletion,
-  close/merge/lock, release edits, API mutations) but deliberately **allow** creating
-  issues, PRs and comments. This rule, not the guard, is what keeps those writes from
-  happening unprompted.
+  close/merge/lock, release edits, API mutations) but **allow** creating issues, PRs and
+  comments. This rule, not the guard, is what keeps those writes from happening
+  unprompted.

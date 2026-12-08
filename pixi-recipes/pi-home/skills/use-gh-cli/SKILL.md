@@ -1,14 +1,13 @@
 ---
 name: use-gh-cli
-description: Use `gh` CLI for GitHub operations (CI logs, PRs, issues, releases) instead of HTTP web fetch. GitHub API requires authentication; `web_fetch` returns limited/empty data. The `gh` CLI is authenticated and available in agent sessions under a non-destructive policy.
+description: Use the `gh` CLI for GitHub operations (CI logs, PRs, issues, releases) instead of `web_fetch`, which returns limited or empty data because the GitHub API requires authentication.
 ---
 
 # Use gh CLI for GitHub
 
-`web_fetch` against `github.com` / `api.github.com` returns empty or truncated data —
-GitHub requires auth for most endpoints and even for many web pages. CI logs, PR diffs,
-issue details and release assets all fail that way. Use `gh` instead; never fall back to
-`web_fetch` for GitHub.
+`web_fetch` against `github.com` / `api.github.com` returns empty or truncated data:
+GitHub requires auth for most endpoints. Use `gh` instead; never fall back to `web_fetch`
+for GitHub.
 
 **Before any `gh` command, run `gh auth status`.** If it fails, stop immediately — no
 workarounds — and tell the user:
@@ -26,9 +25,8 @@ destruction — with no flag to re-enable it:
   queries (inline field values), creating issues, PRs, comments and releases, editing an
   issue or PR (`gh issue edit` / `gh pr edit`), and editing your own last comment
   (`gh issue comment N --edit-last --body ...`, likewise `gh pr comment`). `--edit-last`
-  only ever rewrites the **authenticated user's** most recent comment on that thread and
-  gh requires a replacement `--body`, so it cannot touch another author's comment — use
-  it to fix a typo in something you just posted.
+  rewrites only the **authenticated user's** most recent comment on that thread and
+  requires a replacement `--body`, so it cannot touch another author's comment.
 - **Blocked**: deleting any post (`comment --delete-last`, `issue/pr/release delete`,
   `gh api -X DELETE`), editing releases, `comment --create-if-none`,
   `close`/`reopen`/`lock`/`merge`/`ready`/`pin`/`unpin` and other state changes,
@@ -40,7 +38,7 @@ destruction — with no flag to re-enable it:
 If a command is blocked, do not route around it (no `gh api` tricks, no scripts): report
 the block and suggest the user run that one operation from their own shell.
 
-Note: the guard only exists in the sandboxed `pi` sessions. `pi-unsafe` and your own
+The guard only exists in the sandboxed `pi` sessions. `pi-unsafe` and the user's own
 shell have no GitHub restrictions.
 
 ## CI logs
@@ -72,4 +70,5 @@ gh repo view --json defaultBranch,description,homepageUrl
 ## Notes
 
 - `gh` uses the current directory's repo context; outside a repo pass `--repo <owner>/<repo>`.
-- Extract IDs for scripting with `--json`/`--jq`, e.g. `gh run list --json databaseId --jq '.[0].databaseId'`.
+- Extract IDs for scripting with `--json`/`--jq`, e.g.
+  `gh run list --json databaseId --jq '.[0].databaseId'`.

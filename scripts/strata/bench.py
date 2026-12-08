@@ -2,20 +2,16 @@
 """Benchmark whatever Strata is serving right now.
 
 The model name is read off the live server's ``/v1/models``, so the run measures the model
-that is actually loaded instead of one written down in ``pixi.toml``: change ``model`` in
-``strata.ini``, restart, and this follows it. The port comes from ``strata.ini`` too
-(``STRATA_PORT`` or ``--port`` override it; failing both, the port an installed run config was
-prepared with).  A port that answers nothing is not the end of it: every other port an
-installed run config records is tried too, so a server left running on the port strata.ini
-had before the last edit is still the one that gets measured.
+that is actually loaded.  The port comes from ``strata.ini`` (``STRATA_PORT`` or ``--port``
+override it); every other port an installed run config records is tried too, so a server
+left running on the port strata.ini had before the last edit is still measured.
 
     pixi run llama-benchy-strata
     pixi run llama-benchy-strata -- --pp 4096 8192 --runs 5
     pixi run llama-benchy-strata -- --depth 235929        # 90% of a 256K window
 
-Anything after ``--`` goes to llama-benchy itself. A nonzero ``--depth`` measures decoding
-with a pre-filled context: llama-benchy loads that context first, then measures a request
-against it. ``--no-cache`` is dropped in that case, since it would send
+Anything after ``--`` goes to llama-benchy itself.  A nonzero ``--depth`` measures decoding
+with a pre-filled context, so ``--no-cache`` is dropped: it would send
 ``cache_prompt=false`` and defeat the point.
 """
 
@@ -34,8 +30,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import flag_value, installed_ports, resolve_port, strata_args
 from llama_benchy_book import seed_book_cache
 
-#: Qwen4 has its own tokenizer, in a subfolder of the model repo. llama-benchy accepts a
-#: local tokenizer.json path, so hand it the pinned file from the shared Hub cache.
+#: Qwen4's tokenizer lives in a subfolder of its model repo: the pinned file from the
+#: shared Hub cache, which llama-benchy accepts as a local tokenizer.json path.
 QWEN4_TOKENIZER_REPO = "Qwen/Qwen4-35B-A3B"
 QWEN4_TOKENIZER_REVISION = "849378c8db0d4537b7c6731738147378729d8920"
 QWEN4_TOKENIZER_FILE = "tokenizer-compat/tokenizer.json"
@@ -51,8 +47,8 @@ def qwen4_tokenizer() -> str:
     )
 
 
-#: what this project asks llama-benchy for: no prefix cache to hit, 7 runs, 128 generated
-#: tokens. Everything else is llama-benchy's own default. The tokenizer is added per model.
+#: no prefix cache to hit, 7 runs, 128 generated tokens; everything else is llama-benchy's
+#: own default.  The tokenizer is added per model.
 BASE_ARGS = [
     "--no-cache",
     "--runs",
@@ -64,8 +60,8 @@ BASE_ARGS = [
 ]
 
 #: llama-benchy cuts the corpus into token counts with a local tokenizer, but Strata's
-#: /v1/models has no tokenizer field. Most families here share Qwen3.8-Flash-Next's;
-#: these two do not. A `--tokenizer` after `--` still wins over whichever one is picked.
+#: /v1/models has no tokenizer field.  Most families here share Qwen3.8-Flash-Next's; these
+#: do not.  A `--tokenizer` after `--` still wins.
 DEFAULT_TOKENIZER = "Qwen/Qwen3.8-Flash-Next"
 TOKENIZERS = (
     ("hy4-flash", "tencent/Hy4-flash"),
@@ -100,9 +96,8 @@ def pick(models: list[dict]) -> dict | None:
     """The model itself, preferring the one the server says is loaded.
 
     Strata lists an alias as its own entry beside the model it stands for (#297), each with
-    an `alias_of`, and marks the model `loaded` or `unloaded` the way llama-server's router
-    does. The aliases answer under their own name, so benchmarking one measures the same
-    model with a worse label.
+    an `alias_of`.  The aliases answer under their own name, so benchmarking one measures
+    the same model with a worse label.
     """
     real = [model for model in models if not model.get("alias_of")] or models
     for model in real:
@@ -112,7 +107,6 @@ def pick(models: list[dict]) -> dict | None:
 
 
 def main() -> int:
-    # pixi hands the `--` separator through, and llama-benchy has no use for it
     extra = [a for a in sys.argv[1:] if a != "--"]
     pairs = strata_args()
 
@@ -190,7 +184,6 @@ def main() -> int:
             if word.isdigit():
                 depths.append(int(word))
     if depths and any(depth > 0 for depth in depths):
-        # A prefix cache is only useful if requests are allowed to populate it.
         argv = [a for a in argv if a != "--no-cache"]
         if "--enable-prefix-caching" not in argv:
             argv.append("--enable-prefix-caching")

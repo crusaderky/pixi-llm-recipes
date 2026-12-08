@@ -1,13 +1,13 @@
 context:
-  # The active backend is selected via the `backend` matrix in variants.yaml
-  # and exposed to consumers as a build `flag` (see pixi.toml).
+  # The backend is selected via the `backend` matrix in variants.yaml and
+  # exposed to consumers as a build `flag` (see pixi.toml).
   backend: ${{ backend }}
 
   # Main branch (upstream llama.cpp)
   fork: ggml-org/llama.cpp
   version: b12992
   asset_prefix: llama
-  # Upstream switched its Ubuntu ROCm binary from 7.2 to 10.0 in b12613.
+  # Ubuntu ROCm release assets moved from 7.2 to 10.0 in b12613.
   rocm_version: "10.0"
 
   # beellama.cpp
@@ -24,7 +24,7 @@ build:
   number: 0
   string: ${{ backend }}_${{ build_number }}
   script:
-    # Extension-less: resolves to build.sh on Linux and build.bat on Windows
+    # Extension-less: build.sh on Linux, build.bat on Windows.
     file: build
     env:
       BACKEND: ${{ backend }}
@@ -32,18 +32,15 @@ build:
       VERSION: ${{ version }}
       ASSET_PREFIX: ${{ asset_prefix }}
       ROCM_VERSION: ${{ rocm_version }}
-  # Expose each backend as a selectable build flag, e.g. `flags = ["vulkan"]`.
+  # Each backend is a selectable build flag, e.g. `flags = ["vulkan"]`.
   flags:
     - ${{ backend }}
   # `cpu` is the preferred default when no flag is given.
   variant:
     down_prioritize_variant: ${{ 0 if backend == "cpu" else 1 }}
-  # Platform gating driven by which release assets beellama publishes:
-  # - rocm: linux-64 only (no win, no aarch64)
-  # - cuda: linux-64 only (win cuda assets exist upstream but are out of scope;
-  #   no aarch64 asset)
-  # - vulkan: linux-64 + win-64 only (beellama ships no ubuntu-vulkan-arm64,
-  #   unlike mainline)
+  # Platform gating follows the published release assets: rocm and cuda are
+  # linux-64 only, vulkan is linux-64 + win-64. Upstream win cuda assets are out
+  # of scope.
   skip:
     - if: backend == "rocm"
       then: "win"
@@ -64,8 +61,8 @@ requirements:
         - patchelf
   run:
     - libgomp
-    # CUDA runtime from conda-forge only — never OS-wide CUDA packages.
-    # Pinned to CUDA 13.5 to match the upstream `ubuntu-cuda-13.5-x64` asset.
+    # CUDA runtime from conda-forge only, pinned to match the upstream
+    # `ubuntu-cuda-13.5-x64` asset.
     - if: backend == "cuda"
       then:
         - cuda-version =13.5

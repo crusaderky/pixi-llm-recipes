@@ -5,9 +5,8 @@
     pixi run maya-help Hy4                  # one named profile or alias
     pixi run maya-help Hy4 -- --context 131072   # what a run would look like
 
-The first half is ``maya.ini``: where it is, which profile is active, how it is written, and
-what it says right now.  The second half is Maya's own ``maya.py --help``, printed by maya.py
-itself, so the flag list cannot drift from the version this project packages.
+The second half is Maya's own ``maya.py --help``, printed by maya.py itself, so the flag
+list cannot drift from the version this project packages.
 """
 
 from __future__ import annotations

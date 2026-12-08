@@ -3,18 +3,15 @@
 mkdir -p ~/.local/bin
 mkdir -p ~/.local/share/applications
 mkdir -p ~/.local/share/icons
-# $PWD is the repo root and may contain spaces: unquoted, the brace expansion
-# would hand ln a truncated path and the ~/.local/bin wrappers would point at
-# nothing (or at a directory that happens to exist).
+# $PWD may contain spaces: unquoted, the brace expansion would hand ln a
+# truncated path.
 ln -fsv "$PWD"/scripts/install/{gh,herdr,opendesign,pi} ~/.local/bin/
 cp -fv scripts/install/herdr.png ~/.local/share/icons/
 
 # GNOME hides desktop entries whose Exec binary is not in PATH, so pick a
-# terminal emulator that actually exists on this system: Ptyxis (Ubuntu 25.04+),
-# gnome-terminal (Ubuntu <= 24.10), or let the desktop environment choose one.
-# $HOME is the repo of every path below, so quote the wrapper inside Exec: a
-# desktop entry splits Exec on whitespace, and an unquoted /home/my name/...
-# would launch "/home/my".
+# terminal that exists: Ptyxis (Ubuntu 25.04+), gnome-terminal (<= 24.10), or
+# let the desktop environment choose. Exec splits on whitespace, so the wrapper
+# must stay quoted or /home/my name/... launches "/home/my".
 HERDR_BIN="$HOME/.local/bin/herdr"
 if command -v ptyxis > /dev/null; then
     EXEC="ptyxis --title=herdr -- \"$HERDR_BIN\""

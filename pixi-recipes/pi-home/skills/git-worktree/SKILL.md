@@ -6,9 +6,9 @@ compatibility: The sandbox binds each project's ~/.herdr/worktrees directory. Wo
 
 # Git worktrees
 
-Sandbox uses a fresh `/home` tmpfs. Only the current workdir and explicit bind
-mounts survive pi shutdown. **Never create a worktree in `/tmp`, another project,
-or any other path.** Worktrees must always live under:
+The sandbox's `/home` is a fresh tmpfs, and only the current workdir and explicit bind
+mounts survive pi shutdown. **Never create a worktree in `/tmp`, another project, or any
+other path.** Worktrees must always live under:
 
 ```text
 ~/.herdr/worktrees/<project>/<worktree name>
@@ -25,16 +25,13 @@ git worktree add -b "$branch_name" \
   "$HOME/.herdr/worktrees/$project/$worktree_name"
 ```
 
-`git worktree add` creates the worktree directory. Use an existing branch with
+For an existing branch, use
 `git worktree add "$HOME/.herdr/worktrees/$project/$worktree_name" "$branch_name"`.
-Do not use a path under the current checkout, `/tmp`, or `$HOME` outside the
-bound Herdr worktree directory.
 
 ## Starting inside a worktree
 
-If pi starts in `~/.herdr/worktrees/<project>/<worktree name>`, that is already
-a valid, persistent worktree. Do not nest another worktree inside it. To create
-another worktree, make it a sibling:
+A pi session started in `~/.herdr/worktrees/<project>/<worktree name>` already has a
+valid, persistent worktree. Do not nest another inside it; make the next one a sibling:
 
 ```text
 ~/.herdr/worktrees/<project>/<worktree name 2>
@@ -58,8 +55,7 @@ esac
 git worktree add -b "$branch_name" "$target"
 ```
 
-Keep worktree names and branch names unique. After creation, `cd` into the new
-path to work there.
+Keep worktree names and branch names unique. After creation, `cd` into the new path.
 
 ## Persistence check
 
@@ -72,5 +68,4 @@ case "$target" in
 esac
 ```
 
-Set `target` to the full worktree path before this check. This prevents an
-accidental worktree from being lost when the sandbox exits.
+Set `target` to the full worktree path before this check.

@@ -6,8 +6,8 @@ compatibility: Requires a GitHub repository, authenticated gh CLI, origin remote
 
 # Autoreview
 
-Review and improve code; do not merely report findings. This workflow writes commits,
-pushes them, may create a draft PR, and waits for CI. Follow every checkpoint exactly.
+Fix findings, do not merely report them. This workflow writes commits, pushes them, may
+create a draft PR, and waits for CI.
 
 Read and follow `use-gh-cli` before using `gh`. Read and follow `git-worktree` before
 creating a worktree. Run `gh auth status` before first `gh` command; stop if it fails.
@@ -22,22 +22,18 @@ Accept an explicit PR, branch, base ref, or scope from the user.
 
 ### Pull request supplied
 
-Read complete PR context before changing anything:
+Read complete PR context before changing anything: title, body, author, base and head refs,
+repository and state; issue comments, reviews, inline review comments and requested
+changes; linked issues or PRs; existing failing or pending checks.
 
-- title, body, author, base and head refs, repository, and current state;
-- issue comments, reviews, inline review comments, and requested changes;
-- linked issues or PRs mentioned in that context;
-- failing or pending checks when they already exist.
+Follow explicit links to issues, recursively, until no new issue remains. Track visited
+issue numbers or URLs to avoid cycles. Separate required behavior from suggestions and
+stale discussion.
 
-Follow explicit links to issues. Open each linked issue, then recursively follow its
-explicit issue links until no new issue remains. Track visited issue numbers or URLs to
-avoid cycles. Separate required behavior from suggestions and stale discussion.
-
-The PR should have a matching local branch. A local branch may be created from the exact
-`origin/<head branch>` when that remote branch exists. If neither matching local nor
-remote branch exists, stop and ask; never guess a similarly named branch. If the PR head
-belongs to a fork rather than `origin`, stop because pushing `origin/<head>` will not
-update that PR.
+The PR must have a matching local branch, which may be created from the exact
+`origin/<head branch>`. If neither matching local nor remote branch exists, stop and ask;
+never guess a similarly named branch. If the PR head belongs to a fork rather than
+`origin`, stop: pushing `origin/<head>` will not update that PR.
 
 ### No pull request supplied
 
@@ -52,14 +48,13 @@ Choose review base in this order:
 4. repository's `main` or `master`;
 5. stop and ask when no base is unambiguous.
 
-In a `main`/`master` plus `staging` workflow, prefer `staging` when it is an ancestor.
-Use `origin/staging` when it exists; do not review a stale local staging ref. This is
-intentional: `staging...HEAD` contains only feature-branch changes and excludes
-staging-only commits. Never review or report `main...staging` as part of this work.
+In a `main`/`master` plus `staging` workflow, prefer `staging` when it is an ancestor:
+`staging...HEAD` contains only feature-branch changes. Use `origin/staging` when it exists;
+never review or report `main...staging` as part of this work.
 
 Fetch current remote refs before finalizing base and branch. Record base ref, target
-branch, local branch ref, remote branch ref, and merge base. Define `TARGET_REF` as exact
-ref whose commits will be reviewed:
+branch, local branch ref, remote branch ref, and merge base. Define `TARGET_REF` as the
+exact ref whose commits will be reviewed:
 
 - use local branch when it contains remote branch;
 - use `origin/<target branch>` when remote branch contains local branch;
@@ -70,18 +65,18 @@ ref whose commits will be reviewed:
 
 **STOP before creating a worktree or writing anything if this check fails.**
 
-List every commit in `BASE..TARGET_REF` with author name and email. Compare it with local
+List every commit in `BASE..TARGET_REF` with author name and email. Compare with local
 Git identity from `git config user.name` and `git config user.email`. Continue only when
-every reviewed commit belongs to same local user. Treat matching normalized email as
-identity; do not fail only because display name changed.
+every reviewed commit belongs to the same local user; a matching normalized email is
+identity, a changed display name is not a failure.
 
 If any author differs, stop and ask:
 
 > Commits to review are authored by `<name> <email>`, but local Git identity is
 > `<name> <email>`. Do you want me to write to this branch?
 
-Do not modify authors, commits, or branches while waiting for an answer. Do not treat
-co-author trailers as commit authors unless they are also commit authors.
+Do not modify authors, commits, or branches while waiting. Co-author trailers are not
+commit authors unless they are also commit authors.
 
 ## 3. Create isolated worktree
 
@@ -118,27 +113,26 @@ repository cleanup.
 Check at least:
 
 - **Correctness:** does change solve original issue and satisfy linked context?
-- **Regressions:** does it break contracts, edge cases, error paths, concurrency,
-  persistence, compatibility, or existing behavior?
-- **Maintainability:** clarity, cohesion, duplication, naming, dead code, and unnecessary
+- **Regressions:** contracts, edge cases, error paths, concurrency, persistence,
+  compatibility, existing behavior?
+- **Maintainability:** clarity, cohesion, duplication, naming, dead code, unnecessary
   complexity?
-- **Tests:** are behavior and failure modes covered; are tests deterministic; can weak or
-  redundant tests be compacted or pruned?
-- **Performance:** meaningful hot paths, allocations, I/O, algorithms, or regressions?
+- **Tests:** behavior and failure modes covered; deterministic; weak or redundant tests
+  compacted or pruned?
+- **Performance:** hot paths, allocations, I/O, algorithms, regressions?
 - **Security and operations:** trust boundaries, input validation, secrets, migrations,
-  observability, build/release behavior, and rollback safety as applicable.
+  observability, build/release behavior, rollback safety.
 
 Add project-specific checks when repository instructions or changed code justify them.
 
-Run or add benchmarks **only when meaningful performance impact is plausible**. Explain
-which change creates that concern. When uncertain, rerun an existing benchmark. Do not
-run or add benchmarks for changes with no plausible performance impact.
+Run or add benchmarks **only when meaningful performance impact is plausible**, and say
+which change creates that concern. When uncertain, rerun an existing benchmark.
 
 ## 5. Fix findings in new commits
 
-For each actionable finding, implement smallest complete fix. Add or adjust tests when
-behavior warrants it. If finding is ambiguous, unsafe to fix automatically, or unrelated
-to target delta, stop and report it instead of guessing.
+For each actionable finding, implement the smallest complete fix and add or adjust tests
+when behavior warrants it. If a finding is ambiguous, unsafe to fix automatically, or
+unrelated to the target delta, stop and report it instead of guessing.
 
 Create new commits; never amend, rebase, squash, reset, or rewrite existing history. Keep
 one logical finding per commit unless fixes cannot be separated meaningfully.
@@ -180,7 +174,7 @@ commits:
 
 If testing reveals another fix, create another `AUTOREVIEW` commit and rerun affected and
 full checks. Do not push while relevant tests fail. Do not hide a pre-existing or
-environment failure; report evidence and ask how to proceed. If repository has no unit
+environment failure; report evidence and ask how to proceed. If the repository has no unit
 suite, say so and ask whether available checks are sufficient before pushing.
 
 Push only after checks pass:
@@ -197,65 +191,52 @@ rewrite history automatically.
 
 ### Existing PR
 
-After push, wait for CI to finish. Use `gh pr checks <number> --watch` or equivalent
+After push, wait for CI to finish with `gh pr checks <number> --watch` or equivalent
 read-only `gh` commands. Inspect failed job logs before changing code.
 
-For CI failures caused by reviewed branch:
-
-1. identify cause;
-2. create new `AUTOREVIEW` commit with required title and explanatory body;
-3. rerun local checks;
-4. push fast-forward;
-5. wait for new CI run.
-
-Continue follow-up commits and pushes until all CI checks reported for PR are green. If
-PR has no checks, report that fact rather than claiming CI is green. Stop and report for
-infrastructure failure, flaky test requiring product decision, permissions failure, or
-any action blocked by policy. Never use `gh run rerun` to evade this workflow.
+For CI failures caused by the reviewed branch: identify the cause, create a new
+`AUTOREVIEW` commit, rerun local checks, push fast-forward, wait for the new CI run.
+Continue until all CI checks reported for the PR are green. If the PR has no checks,
+report that fact rather than claiming CI is green. Stop and report for infrastructure
+failure, a flaky test requiring a product decision, a permissions failure, or any action
+blocked by policy. Never use `gh run rerun` to evade this workflow.
 
 ### PR body wording
 
-Only edit PR body when it **explicitly states** that PR is AI-generated. Do not infer this
-from commit messages, comments, author, or prior edits. Do not edit any PR comment that
-lacks explicit AI-generated wording.
+Edit the PR body only when it **explicitly states** that the PR is AI-generated; do not
+infer that from commit messages, comments, author, or prior edits. Do not edit any PR
+comment that lacks explicit AI-generated wording.
 
-For eligible body, make concise human-readable rewrite. Preserve issue links, important
-context, behavior, testing claims, and AI disclosure. Remove obvious status such as
-“CI is all green” when GitHub already shows it. If existing wording is already concise,
-do not edit.
+For an eligible body, rewrite it concisely: preserve issue links, important context,
+behavior, testing claims and AI disclosure; drop obvious status such as “CI is all green”.
+If the existing wording is already concise, do not edit.
 
 Use `gh pr edit <number> --body-file <file>`. Under sandbox policy this edit may be
-blocked. If blocked, do not work around guard; report that user must apply body edit and
-continue code/CI work.
+blocked; if so, do not work around the guard — report that the user must apply the body
+edit and continue code/CI work.
 
 ### No PR
 
-After successful local checks and push, **STOP and ask user whether to open new draft
-PR**. Do not infer approval.
+After successful local checks and push, **STOP and ask whether to open a new draft PR**.
+Do not infer approval.
 
-If user approves:
+If approved:
 
-- create PR with `gh pr create --draft`;
-- target selected review base;
-- give clear, accurate title and concise body;
-- begin body with prominent statement such as
+- create the PR with `gh pr create --draft`, targeting the selected review base;
+- give a clear, accurate title and a concise body;
+- begin the body with a prominent statement such as
   `AI-generated draft PR: prepared by an automated review agent.`;
 - do not claim human authorship or manual verification.
 
-If user declines, continue to cleanup.
+If declined, continue to cleanup.
 
 ## 8. Cleanup
 
-Do not remove worktree while waiting for user's draft-PR decision. After final requested
-action:
-
-1. return to original working directory;
-2. verify worktree has no uncommitted or untracked files;
-3. remove worktree with `git worktree remove <path>`;
-4. keep local branch; never delete it;
-5. verify branch still exists and report final state.
-
-If worktree is dirty or removal fails, do not discard files. Report exact blocker.
+Do not remove the worktree while waiting for the draft-PR decision. After the final
+requested action: return to the original working directory, verify the worktree has no
+uncommitted or untracked files, remove it with `git worktree remove <path>`, and confirm
+the local branch still exists. Never delete the branch. If the worktree is dirty or removal
+fails, do not discard files; report the exact blocker.
 
 ## 9. Report
 

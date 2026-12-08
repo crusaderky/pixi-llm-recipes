@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Run llama-benchy with the bundled corpus instead of a live download.
-
-Arguments are passed through to llama-benchy unchanged.
-"""
+"""Run llama-benchy against the bundled corpus."""
 
 from __future__ import annotations
 

@@ -1,8 +1,7 @@
 # context-bench — long-context extractive needle recall benchmark
 
-Measures how well a model recalls discrete facts scattered through a long
-context, and how (or whether) that degrades under pressure such as a quantized
-KV cache.
+Measures how well a model recalls discrete facts scattered through a long context, and how
+(or whether) that degrades under pressure such as a quantized KV cache.
 
 ## What's here
 
@@ -15,114 +14,69 @@ KV cache.
 | `<size>.txt`                     | Books (`16k`–`256k`) — public-domain text sized to fill the named window, with 20 questions appended |
 | `<size>.answers.txt`             | Reference answers `A1`–`A20`, each with source line number(s) in `[brackets]`                        |
 
-The books are deliberately obscure, recently-digitised Project Gutenberg titles
-so that answers must come from the supplied context, not the model's training
-data. Each is sized to fill \~70–90% of its named window once the questions are
-appended.
+The books are obscure, recently-digitised Project Gutenberg titles, so answers must come
+from the supplied context rather than training data. Each fills ~70–90% of its named window
+once the questions are appended.
 
 ## How it works
 
-For each model and each book size, the runner sends `AGENTS.md` as the system
-prompt and the book (text + 20 questions) as the user message, over the
-OpenAI-compatible API. It collects the 20 answers and grades them with
-normalized string matching (case-insensitive; ignores articles, currency
-symbols, separators and spacing; maps number-words to digits, `nine`→`9`).
+For each model and each book size, the runner sends `AGENTS.md` as the system prompt and the
+book (text + 20 questions) as the user message over the OpenAI-compatible API. It collects
+the 20 answers and grades them with normalized string matching (case-insensitive; ignores
+articles, currency symbols, separators and spacing; maps number-words to digits,
+`nine`→`9`).
 
 Each answer is scored `PASS` / `NO ANSWER` / `WRONG`, and the run's
-`grade = (#PASS − #WRONG) / 20` lands in `[−1, 1]`. Grading is deterministic, so
-a correct-but-off-format answer can score `WRONG`; the verbatim `raw_answers`
-are preserved in the report for inspection.
+`grade = (#PASS − #WRONG) / 20` lands in `[−1, 1]`. Grading is deterministic, so a
+correct-but-off-format answer can score `WRONG`; the verbatim `raw_answers` are preserved
+in the report for inspection.
 
 ```bash
 # llama-server must be running on :9931 (see ../../models.ini)
 pixi run context-bench sample-data/context-bench/config.toml -o results.toml
 ```
 
-## Interpreting the results — read this before drawing conclusions
+## Interpreting the results
 
-This benchmark is a blunt instrument by design, and several effects make it easy
-to over-read. The nuances below all came out of trying to use it to detect
-KV-cache quantization harm.
+### 1. This is not perplexity
 
-### 1. This is not perplexity, and it should not behave like perplexity
+Perplexity is the geometric mean of the inverse probability assigned to _every_ token, so it
+moves with any small shift across the whole next-token distribution. This task retrieves ~20
+discrete facts and emits them parseably: a small logit wobble changes nothing unless it flips
+the argmax. A quantization scheme can measurably worsen perplexity and show no effect here.
+Do not use one to refute the other.
 
-The most common reason to run this is to ask "does quantizing the KV cache
-(e.g. `cache-type-k/v = q4_0`) hurt long-context performance?" The internet — and
-papers measuring schemes like Turboquant's `turbo4` — will tell you q4 keys are
-catastrophic. Those measurements are almost always **perplexity**.
-
-Perplexity and this benchmark measure different things:
-
-- **Perplexity** is the geometric mean of the inverse probability assigned to
-  _every_ token of a held-out corpus. It is sensitive to _small_ shifts across
-  the _entire_ next-token distribution, including the tail. It is, by design, a
-  maximally sensitive detector of distributional perturbation — which is exactly
-  why KV-cache quantization moves it.
-- **This benchmark** is a thresholded, argmax-style task: retrieve \~20 discrete
-  facts and emit them parseably. The model only needs its attention to land on
-  roughly the right region and copy a token. A small logit wobble doesn't change
-  the answer unless it flips the argmax. The noise perplexity amplifies is
-  precisely the noise this grader rounds away.
-
-So a quantization scheme can measurably worsen perplexity while showing **no**
-effect here. That is the expected, well-documented relationship between
-quantization, perplexity, and downstream task accuracy — not a contradiction.
-Don't use this benchmark to refute a perplexity result, or vice versa; they
-answer different questions.
-
-Also note that **extractive needle recall is the easiest case for quantized
-attention.** Rare, distinctive needle tokens (a proper name, a number) produce
-sharp, high-magnitude attention scores that survive coarse quantization.
-KV quant bites hardest on tasks that _aggregate over many similarly-weighted
-tokens_ (counting, summarization, multi-hop reasoning where errors compound).
-A near-zero result here does **not** license "q4 KV is fine for everything."
+Extractive needle recall is also the easiest case for quantized attention: rare, distinctive
+needle tokens produce sharp attention scores that survive coarse quantization. KV quant bites
+hardest on tasks that _aggregate over many similarly-weighted tokens_ (counting,
+summarization, multi-hop reasoning). A near-zero result here does not license q4 KV for
+everything.
 
 ### 2. The variance is large
 
-Grades here are noisy. With 20 questions and only a handful of runs per cell,
-the per-cell standard error is roughly ±5–15 points — you cannot resolve a 2–3
-point effect by eyeballing averages. Symptoms in real data:
+With 20 questions and a handful of runs per cell, the per-cell standard error is roughly
+±5–15 points. Non-monotonic grades across context length and q4-vs-q8 differences that flip
+sign across cells are noise, not signal.
 
-- Grades are **non-monotonic** in context length (a model can score lower at
-  32k than at 64k) — that's run-to-run noise and book-specific difficulty, not a
-  clean "recall decays with length" signal.
-- A **model-collapse** run (the inner monologue falls into a repetition loop and
-  never emits answers) produces a grade of 0 in `run_benchmark.py`, but is then
-  filtered out by the aggregation script as it is not a meaningful measure of
-  the health of the context.
-- When an apparent q4-vs-q8 difference **flips sign** across cells, you're
-  measuring noise centered on zero, not a quantization effect.
+Model collapse (the inner monologue loops and never emits answers) grades 0 in
+`run_benchmark.py` and is filtered out by the aggregation script, which leaves survivor bias
+in that model's other scores.
 
 ### 3. Sampling settings: reproducibility vs. quality
 
-Both Gemma and Qwen are reasoning models, and their authors warn against **greedy
-decoding** (`temperature = 0`): Qwen explicitly says it causes "performance degradation
-and endless repetitions", and Gemma/Unsloth recommend `temperature = 1.0`. Greedy
-decoding is prone to the classic neural-text-degeneration repetition loop — i.e. it can
-_increase_ the model-collapse events that already dominate the variance. In llama.cpp,
-`temperature ≤ 0` also short-circuits most of the sampler chain, disabling the `min-p`
-and `dry-*` anti-repetition samplers configured in `models.ini` precisely to prevent
-those loops. **Don't reach for `temperature=0` to make runs reproducible.**
-
-Instead, **pin the `seed`** (a per-request sampling parameter — see below).
-A fixed seed cuts run-to-run sampling jitter while keeping the model on its
-recommended sampling distribution. Caveats:
-
-- Same seed across the q4/q8 arms does **not** produce identical output — the
-  cache dtype changes the _logits_ the RNG draws act on. That's exactly what you
-  want: in a paired run the only difference between arms is the quantization's
-  effect on the distribution.
-- A fixed seed makes sampling reproducible _given identical logits_, but
-  llama.cpp logits aren't bit-reproducible across runs (floating-point
-  non-associativity, continuous batching, GPU kernel non-determinism). The seed
-  tightens variance; it doesn't zero it. Still run multiple repetitions and
-  report the median.
+Do not use `temperature = 0` for reproducibility. Both Gemma and Qwen are reasoning models
+whose authors recommend `temperature = 1.0`; greedy decoding raises the collapse rate, and in
+llama.cpp `temperature ≤ 0` short-circuits the sampler chain, disabling the `min-p` and
+`dry-*` anti-repetition samplers configured in `models.ini`. Pin the `seed` instead. The same
+seed across q4/q8 arms does not produce identical output, because the cache dtype changes the
+_logits_ the RNG draws act on — which is the point of a paired run. llama.cpp logits are not
+bit-reproducible across runs either (floating-point non-associativity, continuous batching,
+GPU kernel non-determinism), so repeat and report the median.
 
 ## Config reference
 
-One TOML table per model ("model tag"); an optional `[*]` table supplies
-defaults merged into every model (per-model values win). Only `ctx-size` is
-required.
+One TOML table per model ("model tag"); an optional `[*]` table supplies defaults merged
+into every model (per-model values win). Only `ctx-size` is required.
 
 ```toml
 [*]
@@ -143,38 +97,26 @@ Run `python run_benchmark.py --help` for the full docstring.
 
 ## Benchmark results
 
-Results are with `models.ini` as of 2026-06-18; it may have changed since then.
+Results are with `models.ini` as of 2026-06-18.
 
 ### Findings
 
-- All results below are with `--cache-type-k q8_0 --cache-type-v q8_0`. The test was
-  rerun with `--cache-type-k q4_0 --cache-type-v q4_0`, which produced **no degradation
-  above noise levels**. Please read above in this document to understand why this does
-  not mean you should just use q4/q4 in production!
-- **Qwen3.6-35B-A3B achieved near-perfect scores even at 256k context**. Its token usage
-  grows mildly with context size and is very predictable throughout the board. I
-  would trust it to extract data from documents of any size (but note that it still
-  hallucinates 3% of the time).
-- **Performance of all Gemma models falls down a cliff past 32k context**, with
-  hallucinations shooting up in the 25% territory. This is likely due to their
+- All results below use `--cache-type-k q8_0 --cache-type-v q8_0`. Rerun with
+  `--cache-type-k q4_0 --cache-type-v q4_0`, they showed no degradation above noise
+  levels; see the interpretation section for why that does not make q4/q4 a production
+  choice.
+- **Qwen3.6-35B-A3B** scores near-perfectly up to 256k context, with token usage growing
+  mildly and predictably. It hallucinates 3% of the time.
+- **All Gemma models** fall off a cliff past 32k context, with hallucinations around 25%,
+  likely due to their
   [sliding window](https://ai.google.dev/gemma/docs/core/model_card_4#models_overview)
-  attention design.
-- **Gemma 4 E2B and E4B proved competent** for their size - at least up to 32k context.
-  32k context converts to 22\~25k words in English; a research paper is typically 4k\~9k
-  words. I would _cautiously_ use these models to extract data from anything shorter
-  than a novel, if I could not afford to run Qwen (e.g. I need to run on a phone).
-  Emphasis on _cautiously_ - these models were still **confidently wrong 15% of the
-  times**.
-- **Gemma 4 12B and 26B A4B proved astonishingly poor** for their size - somewhat better
-  grades than their smaller siblings, but unusable in practice. They routinely went into
-  infinite thought loops, which were rescued by the `reasoning-budget = 8192` plus
-  `reasoning-budget-message` settings in `models.ini`. Even when rescued, lots of time
-  was wasted reaching the ceiling of the reasoning budget, making them effectively
-  vastly slower than the other models. Despite the reasoning budget cap, Gemma 4 12B and
-  26B A4B routinely went into complete model collapse, often repeating incoherent output
-  to infinity, and were hard-terminated by `max_tokens = 9000` in `config.toml`. No
-  amount of tweaking to their parameters fixed this behaviour. Note that **model collapse
-  produces survivor bias in the other scores of the model**.
+  attention.
+- **Gemma 4 E2B and E4B** are competent up to 32k context (22~25k English words, against
+  4k~9k for a research paper), but were confidently wrong 15% of the time.
+- **Gemma 4 12B and 26B A4B** are unusable: infinite thought loops, rescued only by
+  `reasoning-budget = 8192` plus `reasoning-budget-message` in `models.ini` at a large
+  speed cost, and frequent model collapse hard-terminated by `max_tokens = 9000` in
+  `config.toml`. Model collapse produces survivor bias in their other scores.
 
 ### Grading
 

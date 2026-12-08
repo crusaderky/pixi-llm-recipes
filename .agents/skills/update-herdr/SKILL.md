@@ -5,8 +5,8 @@ compatibility: Requires network access to herdr.dev and github.com. Designed for
 allowed-tools: Bash Read Edit
 ---
 
-The recipe pins two independent release channels: **stable** for Linux and
-**preview** for Windows (Windows builds are preview-only). Either may move alone.
+Two independent release channels: **stable** for Linux and **preview** for Windows
+(Windows builds are preview-only). Either may move alone.
 
 ## Steps
 
@@ -21,7 +21,7 @@ The recipe pins two independent release channels: **stable** for Linux and
    curl -fsSL --retry 3 --connect-timeout 10 --max-time 20 https://herdr.dev/preview.json
    ```
 
-   From `latest.json` take `version`. From `preview.json` take `build_id` (the tag is
+   From `latest.json` take `version`. From `preview.json` take `build_id` (tag
    `preview-{build_id}`) and `assets.windows-x86_64.sha256`.
 
 3. If neither `version` nor `preview-{build_id}` differs from the pins, report "already
@@ -35,9 +35,9 @@ The recipe pins two independent release channels: **stable** for Linux and
    curl -fsSL "$REL/herdr-linux-aarch64" | sha256sum
    ```
 
-5. Edit `recipe.yaml` in place — stable channel: `version_stable` (quoted, no `v`) plus
-   the two Linux digests; preview channel: `version_preview` (`preview-{build_id}`) plus
-   `sha256_preview_win_64` taken straight from the manifest. Preserve comments,
+5. Edit `recipe.yaml` in place — stable: `version_stable` (quoted, no `v`) plus the two
+   Linux digests; preview: `version_preview` (`preview-{build_id}`) plus
+   `sha256_preview_win_64`, taken straight from the manifest. Preserve comments,
    indentation and ordering.
 
 6. Report each field as `<old> → <new>`, or "unchanged" per channel.

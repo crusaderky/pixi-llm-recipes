@@ -1,11 +1,8 @@
 @echo off
 setlocal
 
-:: Install herdr pre-built binary into the conda prefix (Windows only; Linux
-:: is handled by build.sh).
-::
-:: VERSION_PREVIEW and SHA256_PREVIEW_WIN_64 are set by recipe.yaml (build.script.env).
-:: Windows builds are preview-only.
+:: Installs the pre-built herdr binary (Windows; Linux is build.sh).
+:: VERSION_PREVIEW and SHA256_PREVIEW_WIN_64 come from recipe.yaml.
 
 set "TARGET=windows-x86_64.zip"
 set "URL=https://github.com/herdrdev/herdr/releases/download/%VERSION_PREVIEW%/herdr-%TARGET%"
@@ -23,8 +20,8 @@ if /i not "%ACTUAL%"=="%SHA256_PREVIEW_WIN_64%" (
 )
 
 echo Extracting herdr.exe from herdr.zip...
-:: The release asset is a real zip. The bare `tar` on the build PATH is the
-:: Git-for-Windows GNU tar (no zip support); the System32 bsdtar handles zip.
+:: The bare `tar` on the build PATH is Git-for-Windows GNU tar, which cannot read
+:: zip; System32 bsdtar can.
 "%SystemRoot%\System32\tar.exe" -xf herdr.zip herdr.exe || exit /b 1
 
 if not exist "%PREFIX%\bin" mkdir "%PREFIX%\bin"

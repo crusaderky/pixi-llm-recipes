@@ -1,32 +1,17 @@
 """Shared Project Maya command-line primitives.
 
-Used by ``run.py`` (which runs Maya's own ``maya.py``), ``help.py`` (which prints every flag
-``maya.py`` accepts), ``bench.py`` (which benchmarks whatever the live server is serving)
-and ``inject-model.sh`` (which points pi at every profile). ``start.sh`` reads it through
-``run.py --print <key>``.
+Used by ``run.py`` (which runs Maya's own ``maya.py``), ``help.py``, ``bench.py`` and
+``inject-model.sh``; ``start.sh`` reads it through ``run.py --print <key>``.
 
-``maya.ini`` in the project root holds one section per model profile. Every key of the
-active section becomes an argument for Maya's ``maya.py``, exactly as
-``pixi run maya-start Hy4 -- --<key> <value>`` would pass it. A profile is named by its
-section or by one of its ``aliases``, case-insensitively; ``MAYA_PROFILE`` selects it, and
-with no selection the first section wins. Precedence, highest first: the command line, the
-``MAYA_*`` environment, the profile's section in ``maya.ini``.
+``maya.ini`` in the project root holds one section per model profile, and every key of the
+active section becomes an argument for ``maya.py``. A profile is named by its section or by
+one of its ``aliases``, case-insensitively; ``MAYA_PROFILE`` selects it, and with no
+selection the first section wins. Precedence, highest first: the command line, the
+``MAYA_*`` environment, the profile's section.
 
-Two things this module adds on top of that translation:
-
-* where Maya's writable state lives. ``maya.py`` writes the run configs, ``data/*.txt`` and
-  the pack *inside its own folder*, and that folder is the installed app tree
-  (``$CONDA_PREFIX/opt/maya``): writable at run time, gone at the next ``pixi clean`` or env
-  update, exactly like the engine the recipe compiles into it. Downloads never live there.
-* which files are already on disk. Maya downloads its GGUFs with curl into a models folder.
-  This project keeps GGUFs where llama.cpp also finds them -- ``~/.cache/huggingface/hub`` --
-  and symlinks them into the app tree's ``models/<size>/`` under the names Maya's own manifest
-  expects, so a size is downloaded once for both engines and nothing is copied.
-
-The scripts that import this live in the same directory and are invoked as
-``python scripts/maya/<name>.py``, so ``sys.path[0]`` is ``scripts/maya/`` and a plain
-``import common`` resolves. (The lifecycle scripts are bash; this module carries the
-Python code they share.)
+Maya's writable state (run configs, ``data/*.txt``, the pack) lives inside the installed app
+tree, ``$CONDA_PREFIX/opt/maya``; downloads never do -- they stay in
+``~/.cache/huggingface/hub`` and are symlinked into the tree's ``models/<size>/``.
 """
 
 from __future__ import annotations
@@ -49,7 +34,7 @@ APP_ENV = "MAYA_APP"
 PROFILE_META_KEYS = frozenset({"aliases"})
 
 #: maya.py's switches that take no value (its `store_true` arguments).  In maya.ini such a
-#: key is a flag on its own (`no-vision =`), and `no-vision = off` drops it.
+#: key is a flag on its own, and `no-vision = off` drops it.
 VALUELESS_FLAGS = frozenset(
     {
         "--bench",
@@ -77,7 +62,7 @@ VALUELESS_FLAGS = frozenset(
 OFF_VALUES = frozenset({"false", "off", "no", "none", "0"})
 
 #: one-shot commands: they belong on a command line, not in maya.ini, where they would run
-#: on every start (``--setup`` would re-prepare, ``--bench`` would stop the server)
+#: on every start
 COMMAND_FLAGS = frozenset(
     {
         "--bench",
@@ -91,20 +76,19 @@ COMMAND_FLAGS = frozenset(
 )
 
 #: maya.py's switches that act on an *installed* config: a start applies them without
-#: re-preparing anything, so they are not part of the prepare signature
+#: re-preparing, so they are not part of the prepare signature
 START_FLAGS = frozenset({"--port", "--host", "--api-key", "--gpus", "--gpu"})
 
-#: engine flags maya.py has no option of its own for: they belong in the run config's `args`
-#: (the command line the engine runs with), so they are never forwarded to maya.py and
-#: scripts/maya/run.py writes them into the config after a prepare -- which is why they are
-#: part of the prepare signature.  `--kv` is the attention cache's format: Hy4-Flash's
-#: `maya-hy4` takes `auto` (F16 rows wherever the context fits in VRAM), `f16` and `q8`
-#: (8-bit rows, ~9.6 KB a token against ~17 KB); the GLM and Qwen engines take `int8`,
-#: `k8v4` and `q4_0` instead, and `maya-hy4` has no 4-bit V at all.  `--kv-streaming`
-#: (`auto` / `on` / `off`) and `--kv-resident N` are the same engine's KV streaming.
+#: engine flags maya.py has no option of its own for: they belong in the run config's `args`,
+#: so they are never forwarded to maya.py and scripts/maya/run.py writes them into the config
+#: after a prepare -- which is why they are part of the prepare signature.  `--kv` is the
+#: attention cache's rows: `maya-hy4` takes `auto` (F16 rows), `f16` and `q8` (8-bit rows),
+#: while the GLM and Qwen engines take `int8`, `k8v4` and `q4_0` and `maya-hy4` has no 4-bit V
+#: at all.  `--kv-streaming` (`auto` / `on` / `off`) and `--kv-resident N` are the same
+#: engine's KV streaming.
 CONFIG_FLAGS = frozenset({"--kv", "--kv-streaming", "--kv-resident"})
 
-#: set by scripts/maya/run.py itself, and refused in maya.ini rather than forwarded twice
+#: set by scripts/maya/run.py itself, and refused in maya.ini
 WRAPPER_SET = {
     "--backend": "this project packages the CUDA backend only (the recipe is CUDA-only)",
     "--model-dir": "scripts/maya/run.py sets it to the folder of hard links into the shared "
@@ -118,8 +102,8 @@ WRAPPER_SET = {
     "`pixi run maya-install <profile>`",
 }
 
-#: this wrapper's own switches: they decide what run.py does, and maya.py has no flag
-#: of that name, so they are never forwarded
+#: this wrapper's own switches: maya.py has no flag of that name, so they are never
+#: forwarded
 WRAPPER_FLAGS = frozenset({"--print", "--profile", "--no-prepare", "--force-setup"})
 
 #: the environment variables that stand for a maya.ini key
@@ -143,7 +127,7 @@ ENV_FLAGS = {
 
 #: the model id each family serves under, for a profile that has never been prepared (the
 #: installed run config's own `model_name` wins when there is one).  maya.py's
-#: *_MODEL_NAME constants; the table is only a fallback for the pi injector.
+#: *_MODEL_NAME constants.
 MODEL_IDS = {
     "glm": "glm-5.3-flash",
     "glm-dsa": "glm-5.3",
@@ -158,8 +142,8 @@ MODEL_IDS = {
 
 #: the manifest under tools/ that lists a family's files with their sizes, sha256 and
 #: revisions, one table for the setup and for this project's prefetch into the Hub cache.  A
-#: family that is not here keeps its files in maya.py's own MODELS table; the wrapper then
-#: passes --models-dir and lets Maya download them itself.
+#: family that is not here keeps its files in maya.py's own MODELS table, and Maya downloads
+#: them itself.
 MANIFESTS = {
     "hy4": "tools/hy4/download.json",
     "deepseek": "tools/ds4/download.json",
@@ -168,11 +152,8 @@ MANIFESTS = {
 }
 
 
-# ---------------------------------------------------------------------------
-#  maya.ini
-# ---------------------------------------------------------------------------
 def repo_root() -> Path:
-    """The project root: this module lives two levels down, in `scripts/maya/`."""
+    """The project root: two levels up from `scripts/maya/`."""
     return Path(__file__).resolve().parents[2]
 
 
@@ -250,7 +231,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
     """One profile of maya.ini as `(flag, value)` pairs, in the order it was written.
 
     `key = value`; a key with no value is a valueless flag, and a value of `off`/`no`/
-    `false` drops one.  Inline comments need the whitespace before them, so a value that
+    `false` drops one.  An inline comment needs the whitespace before it, so a value that
     contains a `#` (an api key) keeps it.
     """
     path = path or ini_path()
@@ -285,7 +266,7 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
 
 def env_args() -> list[Pair]:
     """The MAYA_* variables, as arguments: they override maya.ini and lose to the command
-    line.  A variable that is unset, or set empty, says nothing."""
+    line."""
     out: list[Pair] = []
     for name, flag in ENV_FLAGS.items():
         value = os.environ.get(name)
@@ -298,8 +279,7 @@ def env_args() -> list[Pair]:
 def parse_args(argv: Sequence[str]) -> list[Pair]:
     """An argument list as `(flag, value)` pairs.  `--flag value` and `--flag=value` both
     read as one flag with a value; a flag followed by another flag (or the end) is one
-    without a value.  A token is a flag iff it starts with `--`: maya.py takes no
-    single-dash flag and no positional argument."""
+    without a value.  A token is a flag iff it starts with `--`."""
     pairs: list[Pair] = []
     i = 0
     while i < len(argv):
@@ -322,8 +302,7 @@ def parse_args(argv: Sequence[str]) -> list[Pair]:
 
 def dedupe(pairs: Sequence[Pair]) -> list[Pair]:
     """One entry per flag: the position of its first appearance, the value of its last.
-    That is what maya.py's argparse does with a repeated flag, so the last source written
-    into the list is the one that wins."""
+    That is what maya.py's argparse does with a repeated flag."""
     order: list[str] = []
     values: dict[str, str | None] = {}
     for flag, value in pairs:
@@ -335,8 +314,7 @@ def dedupe(pairs: Sequence[Pair]) -> list[Pair]:
 
 def maya_args(cli: Sequence[str] = (), profile: str | None = None) -> list[Pair]:
     """The command line Maya gets: the selected profile, then the MAYA_* overrides, then the
-    caller's own arguments -- so a command line beats the file and the file beats the
-    environment."""
+    caller's own arguments."""
     return dedupe(
         read_ini(profile=profile or selected_profile()) + env_args() + parse_args(cli)
     )
@@ -370,12 +348,10 @@ def prepare_signature(pairs: Sequence[Pair]) -> list[list[str]]:
     """What decides the run config's contents, which is what maya.py prepares a model for.
 
     A start of an installed run config applies that config's `args` to the engine verbatim,
-    so a `--context` or `--drafting` that appears only on a start changes nothing: the config
-    already says what the engine runs with.  Recording this next to the cache makes a change
-    in maya.ini visible, and scripts/maya/run.py prepares again when it moves.  The engine
-    flags of `CONFIG_FLAGS` are in it for the same reason even though maya.py never sees them:
-    the wrapper rewrites the config's `args` after the prepare, and dropping one from
-    maya.ini has to drop it from the config too.
+    so a flag that appears only on a start changes nothing.  Recorded per model, so a change
+    in maya.ini makes scripts/maya/run.py prepare again.  `CONFIG_FLAGS` are in it even
+    though maya.py never sees them: the wrapper rewrites the config's `args` after the
+    prepare, so dropping one from maya.ini has to drop it from the config too.
     """
     skip = START_FLAGS | WRAPPER_FLAGS | COMMAND_FLAGS
     return sorted(
@@ -397,9 +373,6 @@ def signature_diff(old: Sequence[Sequence[str]], new: Sequence[Sequence[str]]) -
     return ", ".join(moved)
 
 
-# ---------------------------------------------------------------------------
-#  the app tree, the profiles' model folders and the preparation records
-# ---------------------------------------------------------------------------
 def hub_cache() -> Path:
     """Where the downloads are: huggingface_hub's own cache, shared with `llama-server -hf`."""
     try:
@@ -413,12 +386,10 @@ def models_root() -> Path:
     """The flat-name view of the model files: one folder per size, holding **symlinks** to the
     blobs in ``~/.cache/huggingface/hub`` and the pack Maya writes beside them.
 
-    Inside the environment, because none of it is a download: the bytes stay in ``~/.cache``
-    and a symlink costs nothing. Maya needs a writable folder (it writes its pack inside it)
-    and each file under the name its manifest publishes -- the n-gram table under the name of
-    the one file every size shares, not the size's own shard-2 name. A `pixi clean` or an env
-    update drops the links and the pack, and `pixi r maya-install <profile>` puts them back
-    from the cache with no download (`MAYA_MODELS_DIR` moves the folder).
+    Inside the environment because none of it is a download.  Maya needs a writable folder
+    and each file under the name its manifest publishes.  A `pixi clean` drops the links and
+    the pack; `pixi r maya-install <profile>` puts them back from the cache with no download
+    (`MAYA_MODELS_DIR` moves the folder).
     """
     return Path(os.environ.get("MAYA_MODELS_DIR") or package_app_dir() / "models")
 
@@ -474,13 +445,13 @@ def package_app_dir() -> Path:
 
 def llama_dir(app: Path) -> Path:
     """The llama.cpp source the engines are compiled against: the recipe installs it inside
-    the app tree, and setup.py takes it with --llama-dir instead of downloading it."""
+    the app tree, and setup.py takes it with --llama-dir."""
     return app / "third_party" / "llama.cpp"
 
 
 def configs(app: Path) -> list[Path]:
-    """The run configs of an app tree, newest first.  Maya's own filter is `model_config()`
-    (a dict with `exe` and `args`); the same one keeps a half-written file out."""
+    """The run configs of an app tree, newest first.  Maya's own `model_config()` filter (a
+    dict with `exe` and `args`) keeps a half-written file out."""
     found = []
     for path in app.glob("maya-*.json"):
         try:
@@ -503,8 +474,8 @@ def read_config(path: Path) -> dict | None:
 def config_for(app: Path, model: str | None) -> Path | None:
     """The run config a profile's `model` prepared, if it is there.
 
-    maya.py names a config after the family and the quant (`maya-hy4-flash-maya-s.json`), and
-    the profile's `model` value is that quant's own id, so the file name is the id.
+    maya.py names a config after the family and the quant (`maya-hy4-flash-maya-s.json`), so
+    the file name is the profile's `model` id.
     """
     if not model:
         return None
@@ -515,8 +486,8 @@ def config_for(app: Path, model: str | None) -> Path | None:
 
 
 def load_module(name: str, path: Path) -> ModuleType:
-    """One of Maya's own modules, imported by path: the tables (`tools/maya_quants.py`, the
-    manifests' loader) must be the packaged version's, not a copy of them here."""
+    """One of Maya's own modules, imported by path: the tables must be the packaged version's,
+    not a copy of them here."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(name, path)
@@ -529,8 +500,8 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 
 def quants(app: Path) -> ModuleType:
-    """Maya's quant tables: `full_name(family, key)` and `setup_id(family, key)` are what turn
-    a profile's `--model hy4-flash-maya-s` into the manifest's `Hy4-Flash-Maya-S`."""
+    """Maya's quant tables: `full_name(family, key)` and `setup_id(family, key)` turn a
+    profile's `--model hy4-flash-maya-s` into the manifest's `Hy4-Flash-Maya-S`."""
     return load_module("_maya_quants", app / "tools" / "maya_quants.py")
 
 
@@ -538,8 +509,8 @@ def split_model(app: Path, model: str | None) -> tuple[str, str | None] | None:
     """A profile's `--model` as `(family, quant key)`, through Maya's own tables.
 
     `hy4-flash-maya-s` -> `("hy4", "maya-s")`; a GLM download keeps its own name
-    (`Maya-S24` -> `("glm", "Maya-S24")`), and a model the tables do not know (an EXL3 folder,
-    another GGUF) is None -- the wrapper then leaves the files to Maya itself.
+    (`Maya-S24` -> `("glm", "Maya-S24")`).  A model the tables do not know (an EXL3 folder,
+    another GGUF) is None, and the wrapper leaves its files to Maya.
     """
     if not model:
         return None
@@ -570,8 +541,7 @@ def profile_rows(
     the server would publish, its port and its context.
 
     The active profile's row is first, and it is the only one the caller's MAYA_* overrides
-    and command line apply to -- an override names the profile being *run*, not every profile
-    in the file.
+    and command line apply to -- an override names the profile being *run*.
     """
     rows: list[dict] = []
     for section, _aliases in profiles():

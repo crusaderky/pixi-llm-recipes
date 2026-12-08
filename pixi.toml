@@ -18,8 +18,8 @@ install-clipboard = "bash scripts/install-clipboard.sh"
 install-file-viewer-renderers = "bash scripts/install-file-viewer-renderers.sh"
 install-git = "bash scripts/install-git.sh"
 install-memlock = "bash scripts/install-memlock.sh"
-# A model load holds the login session's cgroup above systemd-oomd's 50% memory-pressure
-# limit, and the cgroup oomd kills for that can be init.scope -- i.e. the whole desktop.
+# A model load holds the login session's cgroup above systemd-oomd's 50%
+# memory-pressure limit, and the kill target for that can be init.scope.
 install-oomd = "bash scripts/install-oomd.sh"
 install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-file-viewer-renderers", "install-git", "install-memlock", "install-oomd"] }
 uninstall = "bash scripts/uninstall-bin.sh"
@@ -35,9 +35,8 @@ install-oomd = "bash scripts/install-oomd.sh"
 install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-file-viewer-renderers", "install-git", "install-memlock", "install-oomd"] }
 uninstall = "bash scripts/uninstall-bin.sh"
 
-# Tasks invoke `bash scripts/*.sh`. On Windows, a plain `bash` from PATH would
-# resolve to WSL (C:\Windows\System32\bash.exe), which discards the pixi
-# environment; ship MSYS2 bash and the utilities the scripts need instead.
+# Tasks invoke `bash scripts/*.sh`. On Windows a plain `bash` from PATH resolves
+# to WSL, which discards the pixi environment; ship MSYS2 bash instead.
 [target.win-64.dependencies]
 m2-bash = "*"
 m2-coreutils = "*"
@@ -104,9 +103,8 @@ llama-hello.args = [{ arg = "model", default = "unsloth/LFM2.5-230M-GGUF:Q4_K_M"
 llama-list-devices = "llama-server --list-devices"
 llamacpp-start = "bash scripts/llamacpp/start.sh"
 
-# Quantitative benchmark on the degradation introduced by model and/or cache quantization.
-# Note: the measure is only significant between two variants/settings of the same model.
-# You should modify perplexity.yaml before you start.
+# Quantitative benchmark on the degradation introduced by model and/or cache
+# quantization. Only comparable between two variants of the same model.
 perplexity = "scripts/perplexity.py"
 
 [feature.sandbox.target.win-64.dependencies]
@@ -122,18 +120,14 @@ pi-coding-agent = "*"
 pi-extensions = { path = "pixi-recipes/pi-extensions" }
 pi-home = { path = "pixi-recipes/pi-home" }
 
-# Pi's packages are shared with design, but its tasks belong only to agents.
-# Keeping the task surface in a separate feature prevents unqualified pi commands
-# from becoming ambiguous when design is present.
+# Pi's packages are shared with design, but its tasks belong only to agents, so
+# unqualified pi commands do not become ambiguous when design is present.
 #
 # {{ root_dir }} MUST stay double-quoted: pixi renders a task argument into the
 # command by plain text substitution and then parses the result as a shell
-# command line, so an unquoted workspace path with a space splits in two —
-# `pixi r pi ".../Pathfinder 2/Kingmaker"` hands the launcher `.../Pathfinder`
-# as the workspace and binds that. Double quotes are the cross-platform spelling
-# (pi-unsafe runs on Windows too). What that rendering still cannot carry is a
-# path with $, backticks or a double quote, which the shell would expand; single
-# quotes are literal but break on a path containing one, so they are not used.
+# command line, so an unquoted workspace path with a space splits in two. Double
+# quotes are the cross-platform spelling (pi-unsafe runs on Windows too); a path
+# containing $, backticks or a double quote still cannot be carried.
 [feature.pi-launcher.tasks]
 pi-unsafe.cmd = "bash scripts/pi-unsafe.sh \"{{ root_dir }}\""
 pi-unsafe.args = [{ arg = "root_dir", default = "-" }]
@@ -147,19 +141,16 @@ pi.args = [{ arg = "root_dir", default = "-" }]
 pi.cmd = "bash scripts/bwrap-pi.sh \"{{ root_dir }}\""
 pi.args = [{ arg = "root_dir", default = "-" }]
 
-# OpenDesign source-built recipe. Gated to linux-64 for now: the aarch64 and
-# win-64 build paths are not implemented/validated yet (the Windows path is the
-# deliberately unsafe launcher slice). Same gating pattern as
-# llamacpp-source-cuda and herdr-file-viewer.
+# Gated to linux-64: the aarch64 and win-64 build paths are not validated.
 [feature.opendesign]
 platforms = ["linux-64-glibc234"]
 [feature.opendesign.dependencies]
 opendesign = { path = "pixi-recipes/opendesign" }
 
-# The launcher tasks live with the recipe that provides them: `opendesign`
-# exists only in the `design` environment, so unlike pi/git it cannot collide
-# with an `agents` task. Argument convention matches the pi tasks — one
-# positional workspace (`-` for a throwaway tmpfs), everything else after `--`.
+# The launcher tasks live with the recipe that provides them: `opendesign` exists
+# only in `design`, so it cannot collide with an `agents` task. Argument
+# convention matches the pi tasks: one positional workspace (`-` for a throwaway
+# tmpfs), everything else after `--`.
 [feature.opendesign.tasks]
 opendesign.cmd = "bash scripts/opendesign-bwrap.sh \"{{ root_dir }}\""
 opendesign.args = [{ arg = "root_dir", default = "-" }]
@@ -170,8 +161,7 @@ opendesign-help = "bash scripts/opendesign-help.sh"
 [feature.herdr.dependencies]
 herdr = { path = "pixi-recipes/herdr" }
 
-# herdr-file-viewer ships prebuilts only for linux-64 (x86_64-musl) and win-64
-# (x86_64-msvc); no linux-aarch64 prebuilt exists upstream, so gate the dep.
+# No linux-aarch64 prebuilt exists upstream, so gate the dep.
 [feature.herdr.target.linux-64-glibc234.dependencies]
 herdr-file-viewer = { path = "pixi-recipes/herdr-file-viewer" }
 
@@ -183,65 +173,57 @@ EDITOR = "vim"
 
 [feature.herdr.tasks]
 # Route through run-herdr.sh so children spawned inside herdr see the
-# `~/.local/bin/pi` sandbox wrapper ($CONDA_PREFIX/bin comes first
-# after pixi activation and would otherwise shadow them).
+# `~/.local/bin/pi` sandbox wrapper, not the raw binary $CONDA_PREFIX/bin.
 herdr = "bash scripts/run-herdr.sh"
 
 [feature.git.dependencies]
 git = "*"
 gh = "*"
 
-# As with pi-launcher, expose the task aliases only in agents; the packages
-# remain shared with design through the git feature.
+# As with pi-launcher, the task aliases exist only in agents; the packages are
+# shared with design through the git feature.
 [feature.git-launcher.tasks]
 git = "git"
 gh = "gh"
 
 [feature.strata]
-# Strata's engine is C++/CUDA and is compiled by the recipe at install time, so this
-# feature is x86-64 Linux only (the release also publishes a Windows engine, which would
-# be a second recipe).
+# The engine is C++/CUDA compiled by the recipe at install time: x86-64 Linux only.
 platforms = ["linux-64-glibc234"]
 
 [feature.strata.dependencies]
 strata = { path = "pixi-recipes/strata" }
-# Qwen's GGUF shards come from ~/.cache/huggingface/hub -- the same blobs `llama-server
-# -hf` downloads -- through scripts/strata/run.py, which replaces setup.py's own downloader
-# with huggingface_hub and hands setup.py a folder of symlinks (--gguf-dir). Inkling's
-# native `.strata` files are downloaded and verified by setup.py inside the env instead.
+# scripts/strata/run.py replaces setup.py's downloader with huggingface_hub and
+# hands setup.py a folder of symlinks (--gguf-dir) into ~/.cache/huggingface/hub.
 huggingface_hub = "*"
-# scripts/strata/start.sh polls Strata's /health with it (the host's curl would usually do, but
-# the task should not depend on one being installed)
+# scripts/strata/start.sh polls Strata's /health with it
 curl = "*"
 
 [feature.strata.tasks]
-# Disable using CPU to help computing prefill for short prompts (up to 5632 tokens);
-# it is lossy (KLD ~0.011). It is an environment entry read by the engine at start.
+# Disable CPU help for prefill of short prompts (up to 5632 tokens); it is
+# lossy (KLD ~0.011). Read by the engine at start.
 strata-start = { cmd = "bash scripts/strata/start.sh", env = { STRATA_PREFILL_CPU_SHARE = "0" } }
 strata-stop = "bash scripts/strata/stop.sh"
 strata-restart = { cmd = "bash scripts/strata/restart.sh", env = { STRATA_PREFILL_CPU_SHARE = "0" } }
 strata-install = "bash scripts/strata/install.sh"
 strata-help = "python scripts/strata/help.py"
 
-# Project Maya: one CUDA/C++ engine per model family. The recipe compiles the one this project
-# deploys -- Hy4-Flash's `maya-hy4` -- so the environment carries no compiler: maya-install
-# downloads the model files into the shared Hugging Face cache, symlinks them where Maya wants
-# them, and writes the pack and the run config; maya-start serves it. CUDA is the only backend
-# packaged (Maya also has HIP, Metal and Intel paths).
+# One CUDA/C++ engine per model family; the recipe compiles the one this project
+# deploys (Hy4-Flash's `maya-hy4`), so the environment carries no compiler. CUDA
+# is the only backend packaged.
 [feature.maya]
 platforms = ["linux-64-glibc234"]
 
 [feature.maya.dependencies]
 maya = { path = "pixi-recipes/maya" }
-# scripts/maya/run.py fetches a profile's files into ~/.cache/huggingface/hub -- the same blobs
-# `llama-server -hf` downloads -- and hard-links them where Maya expects them.
+# scripts/maya/run.py fetches a profile's files into ~/.cache/huggingface/hub and
+# links them where Maya expects them.
 huggingface_hub = "*"
 # scripts/maya/start.sh polls Maya's /health with it
 curl = "*"
 
 [feature.maya.tasks]
-# MAYA_UPDATE_CHECK=0: the dashboard's Update button would git-pull into the cache copy of the
-# app tree; a version bump here is a recipe bump.
+# MAYA_UPDATE_CHECK=0: the dashboard's Update button would git-pull into the cache
+# copy of the app tree; a version bump here is a recipe bump.
 maya-start = { cmd = "bash scripts/maya/start.sh", env = { MAYA_UPDATE_CHECK = "0" } }
 maya-stop = "bash scripts/maya/stop.sh"
 maya-restart = { cmd = "bash scripts/maya/restart.sh", env = { MAYA_UPDATE_CHECK = "0" } }
@@ -270,8 +252,8 @@ llama-benchy = ">=0.4.0"
 [feature.pytools.tasks]
 llama-benchy = "python scripts/llama-benchy.py --base-url http://localhost:9931/v1 --no-cache --runs 7 --pp 8192 --tg 128"
 llama-benchy-strata = "python scripts/strata/bench.py"
-# Maya is not in this environment (its engine build has no business there), so the benchmark
-# wrapper reads maya.ini and the live server only: no import of Mayas own code.
+# Maya is not in this environment, so the wrapper reads maya.ini and the live
+# server only: no import of Maya's own code.
 llama-benchy-maya = "python scripts/maya/bench.py"
 hf = "hf"
 context-bench = "python sample-data/context-bench/run_benchmark.py"
@@ -310,13 +292,10 @@ llamacpp-binary-cuda = ["llamacpp", "llamacpp-binary-cuda"]
 llamacpp-binary-rocm = ["llamacpp", "llamacpp-binary-rocm"]
 llamacpp-binary-vulkan = ["llamacpp", "llamacpp-binary-vulkan"]
 strata = { features = ["strata"] }
-# Project Maya: its own environment, like strata -- several model profiles share it, each with
-# its own engine compiled on first start.
+# Several model profiles share this environment, like strata.
 maya = { features = ["maya"] }
 agents = ["pi", "pi-launcher", "sandbox", "git", "git-launcher", "herdr", "pytools"]
-# OpenDesign reuses the exact pi/sandbox/git dependencies (same Pi binary,
-# extensions, home, bubblewrap and git guards) plus the new recipe. No pytools
-# or herdr here. Launcher tasks stay agents-only so existing unqualified pi/git/gh
-# commands do not become ambiguous; the agents package set is unchanged.
+# Reuses the pi/sandbox/git packages, plus the opendesign recipe. Launcher tasks
+# stay agents-only so unqualified pi/git/gh commands do not become ambiguous.
 design = { features = ["opendesign", "pi", "sandbox", "git"] }
 lint = { features = ["lint"], no-default-feature = true }
