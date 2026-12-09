@@ -81,17 +81,22 @@ cross-product:
     # - {hf-repo: bartowski/Inkling-2-Mini-GGUF:IQ2_S}
     # - {hf-repo: bartowski/Inkling-2-Mini-GGUF:IQ2_XXS}
 
-  # - {cache-type-k: f16, cache-type-v: f16}
-  - - {cache-type-k: q8_0}
-    - {cache-type-k: q5_0}
-    - {cache-type-k: q4_0}
-  - - {cache-type-v: q8_0}
-    - {cache-type-v: q5_0}
-    - {cache-type-v: q4_0}
+    - {hf-repo: SyzygyResearch/Majorana-1-GGUF}
+
+  - - {cache-type-k: f16, cache-type-v: f16}
+  # - - {cache-type-k: q8_0}
+  #   - {cache-type-k: q5_0}
+  #   - {cache-type-k: q4_0}
+  # - - {cache-type-v: q8_0}
+  #   - {cache-type-v: q5_0}
+  #   - {cache-type-v: q4_0}
 
 # Extra combos beyond the cross-product, in the same syntax. Never auto-skipped -- an
 # explicit request is taken as intentional -- but `exclude` still applies to them.
-include: []
+include:
+  - {hf-repo: SyzygyResearch/Majorana-1-GGUF, cache-type-k: q5_0, cache-type-v: q5_0}
+  - {hf-repo: SyzygyResearch/Majorana-1-GGUF, cache-type-k: q5_0, cache-type-v: q4_0}
+  - {hf-repo: SyzygyResearch/Majorana-1-GGUF, cache-type-k: q4_0, cache-type-v: q4_0}
 
 # Drop every combo that matches *all* the keys of an entry, whatever its other options:
 # `{cache-type-k: q4_0}` removes every q4_0 key cache, at any V quant, tail or model.

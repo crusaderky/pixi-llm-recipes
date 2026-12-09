@@ -1169,6 +1169,7 @@ MODEL_KV: dict[str, ModelKV] = {
         value_dim=128,
     ),
 }
+MODEL_KV["Majorana-1"] = MODEL_KV["Inkling-2-Mini"]
 MODEL_KV["Ornith-1.5-35B"] = MODEL_KV["Qwen3.6-35B-A3B"]
 MODEL_KV["Kat-Coder-V2.5-Dev"] = MODEL_KV["Qwen3.6-35B-A3B"]
 MODEL_KV["Nex-N2.5-mini"] = MODEL_KV["Qwen3.6-35B-A3B"]

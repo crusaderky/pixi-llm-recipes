@@ -4,8 +4,9 @@
 Point this at a Hugging Face repo directory (or whole repo), or at a single
 .gguf file (a blob/resolve URL), containing split/single GGUF files. It finds
 every .gguf file (or just the one named), downloads ONLY the header of each
-(via HTTP Range requests -- a few MB, never the multi-GB tensor payload), parses
-the tensor-info table, and writes a CSV with one row per tensor:
+(via HTTP Range requests -- a few MB, never the multi-GB tensor payload), plus
+tiny side tensors when a file uses a custom code stream, parses the tensor-info
+table, and writes a CSV with one row per tensor:
 
     layer, tensor_name, geometry, n_points, quant, bytes_per_point, total_bytes,
     bits_per_weight, size_source
@@ -19,7 +20,10 @@ id is unknown here -- the file's own bytes won), or `table-unverified` (no usabl
 offset, i.e. the last tensor of a file whose total size went unreported).
 
 `bits_per_weight` is `total_bytes * 8 / n_points`, the measured figure whatever
-settled the size, and the one a quant name is quoted at.
+settled the size, and the one a quant name is quoted at. For a trellis-coded GGUF
+whose code streams are stored under a stock integer type, `n_points` is the
+number of weights represented by the stream and the quant name is the coded
+rate, both read from the file's side-band descriptors.
 
 Usage
 -----
@@ -45,8 +49,12 @@ import csv
 import fnmatch
 import math
 import re
+import struct
 import sys
 import textwrap
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 from urllib.parse import unquote, urlparse
 
@@ -166,7 +174,7 @@ _DENSE_FFN = ("ffn_gate", "ffn_up", "ffn_down")
 _VALUE_EXPERTS = "attn_v_exps"
 
 
-def build_row(ts):
+def build_row(ts, codec=None):
     """One CSV row for a `gguf_common.TensorSize`.
 
     `bytes_per_point` keeps the block-payload meaning when the type table settled
@@ -174,6 +182,10 @@ def build_row(ts):
     is not expressible per point), and becomes the measured payload/point when
     the offsets settled it -- the only number that means anything for a type id
     this table does not describe.
+
+    *codec* replaces the geometry, point count and quant name for a custom code
+    stream. Its byte total still comes from the header; only the denominator and
+    the name change.
     """
     m = _BLK.match(ts.name)
     if m:
@@ -181,10 +193,21 @@ def build_row(ts):
     else:
         layer, tname = "", ts.name
 
+    qname, block, tsize, _row_meta = quant_info(ts.ttype)
+    if codec:
+        geometry = codec["geometry"]
+        n_points = codec["n_points"]
+        qname = codec["quant"]
+        if ts.nbytes is None:  # unknown type and no usable offset: no size info
+            bpp, total = "", ""
+        else:
+            bpp = f"{ts.nbytes / n_points:.6g}" if n_points else ""
+            total = ts.nbytes
+        bpw = f"{codec['bits_per_weight']:.6g}"
+        return [layer, tname, geometry, n_points, qname, bpp, total, bpw, ts.source]
+
     geometry = "x".join(str(d) for d in ts.dims)
     n_points = math.prod(ts.dims)
-
-    qname, block, tsize, _row_meta = quant_info(ts.ttype)
     if ts.nbytes is None:  # unknown type and no usable offset: no size info
         bpp, total = "", ""
     elif ts.source == "table" and block:
@@ -197,6 +220,222 @@ def build_row(ts):
     # re-numbered type id still yields a real bpw.
     bpw = f"{ts.nbytes * 8 / n_points:.6g}" if ts.nbytes and n_points else ""
     return [layer, tname, geometry, n_points, qname, bpp, total, bpw, ts.source]
+
+
+# A fork can pack weights into a custom code stream while storing the code words
+# under a stock ggml type. Majorana/Inkling-2 does that with I16 code words: the
+# header's 2 bytes/point describe the stream, not a 16-bit weight. The code rate
+# and matrix shape live in the I32 `<prefix>.trellis_desc` side tensor, one 8-int
+# record per coded matrix:
+#   (kind, tbits, ...); kind 0 stores `tbits` bits/weight, kind 3 stores four
+#   weights per code tuple, so its rate is `tbits / 4`. The packed tensor's I16
+#   element count times 16 is the stream's bit count; dividing by the rate gives
+#   the weight count. `<prefix>.trellis_gamma` gives (rows + cols) / 16, which
+#   resolves that product into a shape.
+_TRELLIS_CODE = re.compile(r"(?P<base>.+)\.trellis_codes(?P<band>_\d+)?$")
+_TRELLIS_DESC_WIDTH = {0: 1, 3: 4}
+
+
+def _read_i32_tensor(url, headers, hdr, ts, session=None):
+    """Range-fetch one small I32 tensor's payload from a remote GGUF."""
+    if ts.nbytes is None or ts.nbytes <= 0 or ts.nbytes % 4:
+        raise ValueError("no settled I32 payload size")
+    # Offsets are relative to the data section, which begins at the first
+    # alignment boundary after the parsed header.
+    data_start = (hdr.header_len + hdr.alignment - 1) // hdr.alignment * hdr.alignment
+    start = data_start + ts.offset
+    req_headers = dict(headers)
+    req_headers["Range"] = f"bytes={start}-{start + ts.nbytes - 1}"
+    get = session.get if session is not None else requests.get
+    with get(url, headers=req_headers, timeout=30) as r:
+        if r.status_code != 206:
+            raise ValueError(f"HTTP {r.status_code} for byte range")
+        data = r.content
+    if len(data) != ts.nbytes:
+        raise ValueError(f"got {len(data)} of {ts.nbytes} bytes")
+    return struct.unpack(f"<{len(data) // 4}i", data)
+
+
+def _reshape_from_sum(total_side, product):
+    """(rows, cols) from rows+cols and rows*cols, or None if not integral."""
+    disc = round(total_side * total_side - 4 * product)
+    if disc < 0:
+        return None
+    root = math.isqrt(disc)
+    if root * root != disc or (total_side + root) % 2:
+        return None
+    return int((total_side - root) // 2), int((total_side + root) // 2)
+
+
+def trellis_codec_rows(tensor_sources, headers, quiet=False):
+    """Reinterpret trellis code streams as weights.
+
+    `tensor_sources` maps every full GGUF tensor name to `(url, header, size)`.
+    Returns full-name -> row fields that `build_row` should replace. A code
+    tensor whose descriptor cannot be read keeps its stock I16 row and a warning.
+    """
+    pending = []
+    for name, (url, hdr, ts) in tensor_sources.items():
+        m = _TRELLIS_CODE.match(name)
+        if not m:
+            continue
+        base, band = m.group("base"), m.group("band") or ""
+        desc = tensor_sources.get(base + ".trellis_desc" + band)
+        if desc is not None:
+            pending.append((name, url, ts, base, band, desc))
+    if not pending:
+        return {}
+
+    thread_local = threading.local()
+    sessions = []
+    sessions_lock = threading.Lock()
+
+    def session():
+        current = getattr(thread_local, "session", None)
+        if current is None:
+            current = requests.Session()
+            thread_local.session = current
+            with sessions_lock:
+                sessions.append(current)
+        return current
+
+    def fetch(item):
+        _, url, _, _, _, desc = item
+        try:
+            return _read_i32_tensor(url, headers, desc[1], desc[2], session()), None
+        except (requests.RequestException, ValueError) as exc:
+            return None, exc
+
+    # One tiny Range request per descriptor; sequential fetches dominated the
+    # runtime on a 200-tensor model. Reuse one connection per worker and keep a
+    # modest cap so a CDN does not see a burst of hundreds of connections.
+    if not quiet:
+        sys.stderr.write(f"    reading {len(pending)} trellis descriptors\n")
+    fetched = []
+    try:
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for done, result in enumerate(pool.map(fetch, pending), 1):
+                fetched.append(result)
+                if not quiet and done % 64 == 0:
+                    sys.stderr.write(f"    {done}/{len(pending)} descriptors\n")
+    finally:
+        for current in sessions:
+            current.close()
+
+    found = {}
+    for (name, url, ts, base, band, desc), (values, error) in zip(pending, fetched):
+        if error is not None:
+            if not quiet:
+                sys.stderr.write(f"    warning: {base}.trellis_desc: {error}\n")
+            continue
+        n_matrices = desc[2].dims[-1]  # dims are [8 fields, N descriptors]
+        if len(values) != 8 * n_matrices:
+            if not quiet:
+                sys.stderr.write(
+                    f"    warning: {base}.trellis_desc has {len(values)} ints, "
+                    f"expected {8 * n_matrices}\n"
+                )
+            continue
+
+        rates = []
+        for i in range(n_matrices):
+            kind, tbits = values[8 * i : 8 * i + 2]
+            width = _TRELLIS_DESC_WIDTH.get(kind)
+            rates.append(tbits / width if width else None)
+        code_points = math.prod(ts.dims)
+        if not code_points:
+            continue
+
+        gamma = tensor_sources.get(base + ".trellis_gamma" + band)
+        total_side = None
+        if gamma is not None:
+            total_side = math.prod(gamma[2].dims) * 16 / n_matrices
+        direct_weights = None
+        embedded = None
+        if gamma is None:
+            # The embedding has bands with different row counts, so one rate
+            # cannot describe the whole stream. Its scale and sign side tensors
+            # give (rows, cols) directly.
+            scale = tensor_sources.get(base + ".trellis_scale")
+            signs = tensor_sources.get(base + ".trellis_signs")
+            if scale and signs:
+                embedded = (
+                    math.prod(scale[2].dims),
+                    math.prod(signs[2].dims) * 8,
+                )
+                direct_weights = embedded[0] * embedded[1]
+        known_rates = [rate for rate in rates if rate is not None]
+        per_matrix = (
+            code_points * 16 / sum(known_rates)
+            if len(known_rates) == n_matrices and total_side is not None
+            else None
+        )
+        bare_base = re.sub(r"^blk\.\d+\.", "", base)
+        found[name] = {
+            "ts": ts,
+            "group": (bare_base, band),
+            "n_matrices": n_matrices,
+            "rates": rates,
+            "total_side": total_side,
+            "per_matrix": per_matrix,
+            "direct_weights": direct_weights,
+            "embedded": embedded,
+            "packed_geometry": "x".join(str(d) for d in ts.dims),
+        }
+
+    # A few experts use a descriptor kind whose rate is not in the two known
+    # widths. One shape per tensor name across all layers, so the other layers
+    # settle it; this also removes the skew those few slices add to per_matrix.
+    groups = {}
+    for entry in found.values():
+        if entry["per_matrix"] is not None:
+            groups.setdefault(entry["group"], []).append(round(entry["per_matrix"]))
+    modes = {
+        key: Counter(values).most_common(1)[0][0] for key, values in groups.items()
+    }
+
+    for name, entry in found.items():
+        n_matrices = entry["n_matrices"]
+        if entry["direct_weights"] is not None:
+            weights = entry["direct_weights"]
+        elif entry["group"] in modes:
+            weights = modes[entry["group"]] * n_matrices
+        elif entry["per_matrix"] is not None:
+            weights = entry["per_matrix"] * n_matrices
+        else:
+            if not quiet:
+                sys.stderr.write(f"    warning: {name}: no coded rate is known\n")
+            continue
+        weights = round(weights)
+        if not weights:
+            continue
+        code_bits = math.prod(entry["ts"].dims) * 16
+        rates = entry["rates"]
+        uniform = None
+        if (
+            len(rates) == n_matrices
+            and all(rate is not None for rate in rates)
+            and all(abs(rate - rates[0]) < 1e-9 for rate in rates)
+        ):
+            uniform = rates[0]
+        quant = f"TRELLIS-{uniform:g}" if uniform is not None else "TRELLIS-mix"
+        geometry = entry["packed_geometry"]
+        if entry["embedded"]:
+            rows, cols = entry["embedded"]
+            geometry = f"{rows}x{cols}"
+        elif entry["total_side"] is not None:
+            shape = _reshape_from_sum(entry["total_side"], weights / n_matrices)
+            if shape:
+                geometry = "x".join(str(d) for d in shape)
+                if n_matrices > 1:
+                    geometry += f"x{n_matrices}"
+        entry["row"] = {
+            "geometry": geometry,
+            "n_points": weights,
+            "quant": quant,
+            "bits_per_weight": code_bits / weights,
+        }
+    return {name: entry["row"] for name, entry in found.items() if "row" in entry}
 
 
 def _size_source_note(gguf_headers, unverified, metadata, gib):
@@ -2023,7 +2262,9 @@ def main():
 
     rows = []
     all_tensors = []  # gguf_common.TensorSize, in file order
+    points_by_name = {}  # full GGUF name -> CSV n_points, for the summary
     gguf_headers = []
+    gguf_sources = []  # (file URL, header) for side-tensor Range reads
     metadata = {}
     for f in ggufs:
         if not args.quiet:
@@ -2037,6 +2278,25 @@ def main():
         for k, v in hdr.metadata.items():
             metadata.setdefault(k, v)
         gguf_headers.append(hdr)
+        gguf_sources.append((url, hdr))
+
+    tensor_sources = {}
+    for url, hdr in gguf_sources:
+        for ts in hdr.sizes():
+            tensor_sources.setdefault(ts.name, (url, hdr, ts))
+    codecs = trellis_codec_rows(tensor_sources, headers, quiet=args.quiet)
+    if codecs and not args.quiet:
+        sys.stderr.write(
+            textwrap.fill(
+                "note: trellis code streams are stored under stock integer types; "
+                "their `quant`, `geometry`, `bytes_per_point` and `bits_per_weight` "
+                "come from the file's side-band descriptors, not the ggml type id.",
+                width=88,
+                initial_indent="  ",
+                subsequent_indent=" " * 8,
+            )
+            + "\n"
+        )
 
     # Sizes are settled per file (its own offsets and total size), and the lazy
     # tensors by the *merged* architecture -- which split 0 supplies while the
@@ -2050,7 +2310,9 @@ def main():
         elif hdr.file_size is None:
             unverified.append("no Content-Range, so the last tensor is unverified")
         for ts in hdr.sizes():
-            rows.append(build_row(ts))
+            row = build_row(ts, codecs.get(ts.name))
+            rows.append(row)
+            points_by_name[ts.name] = row[3]
             all_tensors.append(ts)
         for base, nbytes in hdr.lazy_bytes(lazy_names).items():
             lazy[base] = lazy.get(base, 0) + nbytes
@@ -2176,7 +2438,9 @@ def main():
         used_k = v_used if is_value else used
         if used_k is None:
             continue
-        n_expert = dims[-1]  # routed experts are the last (slowest) axis
+        # Routed experts are the last axis of a normal tensor; a coded stream is
+        # flat, so use the architecture's own count there.
+        n_expert = (v_experts if is_value else n_experts) or dims[-1]
         if not nb or not n_expert:
             continue
         u = used_k
@@ -2185,7 +2449,7 @@ def main():
             if not m or int(m.group(1)) >= len(used_k):
                 continue
             u = used_k[int(m.group(1))]
-        n_points = math.prod(dims)
+        n_points = points_by_name.get(name, math.prod(dims))
         # A routed-expert tensor inside the looped block is fired once per pass,
         # so its activated share joins the loop extra as well.
         m = _BLK.match(name)

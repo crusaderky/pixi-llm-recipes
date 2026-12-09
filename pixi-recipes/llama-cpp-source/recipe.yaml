@@ -21,8 +21,9 @@ context:
   # mainline plus custom patches
   # + llama-perplexity collision probability measure
   # + Support for Hy4-flash Maya-* GGUFs
+  # + Support for Majorana-1 (from SyzygyResearch/llama.cpp-mach)
   fork: crusaderky/llama.cpp
-  version: crusaderky-b13046
+  version: crusaderky-b13209
 
   # The backend is selected via the `backend` matrix in variants.yaml and
   # exposed to consumers as a build `flag` (see pixi.toml).
