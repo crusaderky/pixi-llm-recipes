@@ -1175,6 +1175,12 @@ MODEL_KV["Nex-N2.5-mini"] = MODEL_KV["Qwen3.6-35B-A3B"]
 MODEL_KV["Ternary-Bonsai-27B"] = MODEL_KV["Qwen3.6-27B"]
 MODEL_KV["Bonsai-27B"] = MODEL_KV["Qwen3.6-27B"]
 MODEL_KV["Qwen3.8-27B"] = MODEL_KV["Qwen3.6-27B"]
+# `nanbeige` again: 22 physical blocks, `num_loops` 2, 8 KV heads, 128-dim K and
+# V -- the same cache rows as 4.2-3B. Only `context_length` (524288) and
+# `rope.freq_base` (1.2e8) moved, neither of which sizes a cache. llama.cpp
+# agrees: `n_layer_all` 44, `n_embd_k_gqa` 1024 and "44 layers, 704.00 MiB" at
+# `n_ctx` 4096, which is 44 * 8 * 256 * 4096 * 2 bytes exactly.
+MODEL_KV["Nanbeige4.3-3B"] = MODEL_KV["Nanbeige4.2-3B"]
 
 
 def resolve_model(model_ref: str):

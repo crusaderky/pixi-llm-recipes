@@ -2140,13 +2140,17 @@ def main():
     gb = 10**9
 
     def weight_line(label, nbytes, note="", points=None):
-        """Weight-class line: bytes in GiB and GB, then the bits per weight those
-        bytes imply over `points`, then any note. The bpw is the class's own
-        `bytes * 8 / points`, which is what a quant name is quoted at and what
-        includes ik-llama's per-row scale overhead."""
+        """Weight-class line: bytes in GiB and GB, the billions of parameters
+        those bytes cover, then the bits per weight they imply over `points`,
+        then any note. The bpw is the class's own `bytes * 8 / points`, which is
+        what a quant name is quoted at and what includes ik-llama's per-row
+        scale overhead. On a looped model the parameters of the extra passes
+        are counted with the bytes they re-traverse, not as resident weights."""
         bpw = f"{nbytes * 8 / points:.2f} bpw" if points else ""
+        params = f"{points / 1e9:8.1f} B" if points else ""
         line = (
-            f"  {label:<32}: {nbytes / gib:8.2f} GiB  {nbytes / gb:8.2f} GB  {bpw:>10}"
+            f"  {label:<32}: {nbytes / gib:8.2f} GiB  {nbytes / gb:8.2f} GB  "
+            f"{params:>10}  {bpw:>10}"
         )
         return f"{line}  {note}\n" if note else f"{line}".rstrip() + "\n"
 
