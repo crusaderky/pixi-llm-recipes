@@ -128,6 +128,12 @@ def local_name(rel: str) -> str:
     return name[: -len("_file")] if name.endswith(".gguf_file") else name
 
 
+def hub_name(rel: str) -> str:
+    """A manifest path as the Hub's own file name, used where Maya expects the original
+    name -- Qwen4's engram table is a ``.gguf_file``, not a ``.gguf``."""
+    return Path(rel).name
+
+
 def hub_blob(repo: str, revision: str, rel: str, size: int) -> Path:
     """One file of a Hub repo, downloaded at the pinned revision into the shared cache."""
     try:
@@ -144,11 +150,35 @@ def hub_blob(repo: str, revision: str, rel: str, size: int) -> Path:
 
 
 def link_into(src: Path, dst: Path) -> None:
-    """Symlink a Hub blob into the model folder, relative so the env survives being moved."""
-    if dst.exists() or dst.is_symlink():
+    """Symlink a Hub blob into the model folder, relative so the env survives being moved.
+
+    A link whose target was pruned from the cache is replaced, not kept as a broken
+    path: a cache clean must be repairable by a plain `maya-install`.
+    """
+    if dst.is_symlink():
+        if dst.resolve() == src.resolve():
+            return
+        dst.unlink()
+    elif dst.exists():
         return
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.symlink_to(os.path.relpath(src, dst.parent))
+
+
+def prune_links(folder: Path, keep: list[str]) -> None:
+    """Drop the folder's links to files this profile no longer uses.
+
+    Maya's setup picks a side file by its name in this folder, so a link left behind by an
+    earlier choice (another quant's engram table, the previous MTP file, a vision tower
+    after ``no-vision``) would be taken for the current one. Only links are removed: a
+    real file in there is the owner's.
+    """
+    wanted = set(keep)
+    if not folder.is_dir():
+        return
+    for path in sorted(folder.iterdir()):
+        if path.is_symlink() and path.name not in wanted:
+            path.unlink()
 
 
 def hy4_plan(
@@ -189,6 +219,94 @@ def hy4_plan(
     return models_root() / full, wanted, [local_name(rel) for _r, _v, rel, _s in wanted]
 
 
+def qwen4_plan(
+    app: Path, key: str, pairs: list[tuple[str, str | None]]
+) -> tuple[Path, list[tuple[str, str, str, int]], list[str]]:
+    """Qwen4-35B-A3B's unsloth GGUF and side files for one quant.
+
+    Every file comes from unsloth's repo at the manifest's pins: the two shards are the
+    blobs llama-server reads, and the draft head (and the vision tower, when the profile
+    keeps it) are the files unsloth hosts beside them.  Nothing is downloaded into a
+    second repository, and everything is symlinked into one flat model folder, which is
+    where Maya's ``local_path()`` finds a file whose repo-relative folder is absent.
+    """
+    manifest = json.loads(
+        (app / "tools" / "qwen4" / "download.json").read_text("utf-8")
+    )
+    table = quants(app)
+    name = next(
+        (n for n in manifest.get("quants") or {} if n.lower() == str(key).lower()),
+        str(key).upper(),
+    )
+    entry = (manifest.get("quants") or {}).get(name) or {}
+    if not entry.get("files"):
+        die(
+            f"{name} is not published in this Maya version",
+            "the quants it does publish: "
+            + ", ".join(sorted(manifest.get("quants") or {})),
+        )
+    repo, revision = manifest["repo"], manifest.get("revision") or "main"
+    folder = models_root() / (
+        table.full_name("qwen4moe", key) or f"Qwen4-35B-A3B-{name}"
+    )
+    wanted: list[tuple[str, str, str, int]] = []
+    names: list[str] = []
+
+    def add(repo_id: str, rev: str, hub: str, local: str, size: int) -> None:
+        """One Hub file, under the name Maya's setup looks for in the model folder."""
+        wanted.append((repo_id, rev, hub, size))
+        names.append(local)
+
+    # The quant's own shards: shard 1 is the trunk, shard 2 the per-layer n-gram table.
+    for rel, (size, _sha) in entry["files"].items():
+        add(repo, revision, f"{name}/{rel}", rel, size)
+
+    # A split unsloth quant carries its own n-gram table in the last part, which is the
+    # file the engines read: `--qwen4moe-engram own` and no copy at all.  Anything else
+    # (including Maya's default, the quant's own type taken from the repo's engram/
+    # folder) is a separate table file, linked from the same cache entry.
+    table_type = flag_value(pairs, "--qwen4moe-engram")
+    if table_type is None:
+        table_type = str(entry.get("ngram_type") or "")
+    if table_type and table_type.lower() != "own":
+        rel = f"engram/Qwen4-35B-A3B-engram-{table_type.upper()}.gguf_file"
+        spec = ((manifest.get("engram") or {}).get("files") or {}).get(hub_name(rel))
+        if spec:
+            add(repo, revision, rel, hub_name(rel), spec[0])
+
+    drafting = (flag_value(pairs, "--drafting") or "auto").lower()
+    mtp_choice = (flag_value(pairs, "--qwen4moe-mtp") or "q8").lower()
+    if drafting != "off" and mtp_choice == "q8":
+        drafter = manifest.get("mtp_drafter") or manifest.get("mtp") or {}
+        # The updated head is hosted unchanged in both repos; use unsloth's copy so the
+        # bytes stay in the one cache entry llama-server downloads from.  Its manifest
+        # name (`...-20261207-Q8_0.gguf`) is what Maya's setup looks for.
+        source_repo = drafter.get("source_repo") or repo
+        source_revision = drafter.get("source_revision") or revision
+        source_path = drafter.get("source_path")
+        for local, (size, _sha) in (drafter.get("files") or {}).items():
+            hub = source_path or (
+                local if "/" in local else f"{drafter.get('folder', 'MTP')}/{local}"
+            )
+            add(source_repo, source_revision, hub, local_name(local), size)
+
+    if not has_flag(pairs, "--no-vision"):
+        vision = manifest.get("vision") or {}
+        kind = flag_value(pairs, "--qwen4moe-vision") or "F16"
+        if kind and kind.lower() != "off":
+            rel = kind if str(kind).endswith(".gguf") else f"mmproj-{kind}.gguf"
+            spec = (vision.get("files") or {}).get(rel)
+            if spec:
+                add(
+                    vision.get("repo") or repo,
+                    vision.get("revision") or revision,
+                    rel,
+                    local_name(rel),
+                    spec[0],
+                )
+    return folder, wanted, names
+
+
 def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     """Put a profile's model files where Maya expects them, from the shared Hub cache.
 
@@ -200,20 +318,24 @@ def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     if split is None:
         return None
     family, key = split
-    if MANIFESTS.get(family) != "tools/hy4/download.json":
+    if MANIFESTS.get(family) == "tools/qwen4/download.json":
+        folder, wanted, names = qwen4_plan(app, key or "", pairs)
+    elif MANIFESTS.get(family) == "tools/hy4/download.json":
+        folder, wanted, names = hy4_plan(app, key or "", pairs)
+    else:
         return None
-    folder, wanted, names = hy4_plan(app, key, pairs)
     missing = [name for name in names if not (folder / name).exists()]
     if missing:
         say(
             f"{folder}: linking {len(wanted)} files, "
             f"{sum(s for _r, _v, _p, s in wanted) / 1e9:.1f} GB from the Hub cache"
         )
-        for repo, revision, rel, size in wanted:
-            link_into(hub_blob(repo, revision, rel, size), folder / local_name(rel))
+        for (repo, revision, rel, size), name in zip(wanted, names):
+            link_into(hub_blob(repo, revision, rel, size), folder / name)
         missing = [name for name in names if not (folder / name).exists()]
         if missing:
             die(f"{folder}: missing after the link pass: {', '.join(missing)}")
+    prune_links(folder, names)
     return folder
 
 
@@ -237,15 +359,16 @@ def prepare(app: Path, args: list[str]) -> int:
         )
 
     stamp = app / "build" / "MAYA-BUILD.json"
-    engine = app / "build" / "maya-hy4"
+    engines = {name: app / "build" / name for name in ("maya-hy4", "maya-qwen4moe")}
 
     def build_step(a, pc, llama, target="maya", **_kwargs):
         """The recipe's engine, verified against the tree Maya is about to use."""
-        if target != "maya-hy4":
+        if target not in engines:
             die(
-                f"this package ships only the {target} engines it was built with (asked for {target})",
-                "only Hy4-Flash profiles prepare here",
+                f"this package ships no {target} engine",
+                "this env carries " + ", ".join(sorted(engines)),
             )
+        engine = engines[target]
         try:
             meta = json.loads(stamp.read_text(encoding="utf-8"))
         except (OSError, ValueError):

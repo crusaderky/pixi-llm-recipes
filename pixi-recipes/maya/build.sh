@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Each model family has its own C++/CUDA engine. This package compiles the one it
-# deploys -- `maya-hy4` -- so the environment needs no nvcc, g++ or CMake at run
-# time, and scripts/maya/run.py can replace the engine step with a check of this
-# build.
+# Each model family has its own C++/CUDA engine. This package compiles the two it
+# deploys -- `maya-hy4` and `maya-qwen4moe` -- so the environment needs no nvcc, g++ or
+# CMake at run time, and scripts/maya/run.py can replace the engine step with a check
+# of this build.
 #
 # Installed layout:
 #   ${PREFIX}/opt/maya/                        Maya's app tree, verbatim (setup.py writes
 #                                              run configs, data/ and model packs inside it)
-#   ${PREFIX}/opt/maya/build/maya-hy4          the engine, compiled for CUDA_ARCHITECTURES
+#   ${PREFIX}/opt/maya/build/maya-{hy4,qwen4moe}
+#                                              the engines, compiled for CUDA_ARCHITECTURES
 #   ${PREFIX}/opt/maya/build/MAYA-BUILD.json   Maya's own stamp; the wrapper checks its
 #                                              src hash against the tree
 #   ${PREFIX}/opt/maya/third_party/llama.cpp   the llama.cpp commit setup.py pins
@@ -161,16 +162,19 @@ if host:
 # nvcc takes a few GB per job on the big kernels
 jobs = str(max(2, min((os.cpu_count() or 4) // 2, 16)))
 subprocess.run(conf, check=True)
+targets = ("maya-hy4", "maya-qwen4moe")
 subprocess.run(
-    [cmake, "--build", str(build), "--target", "maya-hy4", "-j", jobs], check=True
+    [cmake, "--build", str(build), "--target", *targets, "-j", jobs], check=True
 )
 
-exe = build / "maya-hy4"
-if not exe.is_file():
-    sys.exit("the build wrote no build/maya-hy4")
+exes = [build / name for name in targets]
+for exe in exes:
+    if not exe.is_file():
+        sys.exit(f"the build wrote no {exe}")
 strip = shutil.which("strip")
 if strip:
-    subprocess.run([strip, str(exe)], check=False)
+    for exe in exes:
+        subprocess.run([strip, str(exe)], check=False)
 
 # build/MAYA-BUILD.json has the shape Maya's own compile_engine writes. `src` is
 # source_hash over ENGINE_SOURCES, so a tree that does not match this binary is
@@ -194,7 +198,7 @@ meta = {
     "llama": str(llama),
     "lib_dirs": lib_dirs,
     "date": time.strftime("%Y-%m-%d %H:%M"),
-    "targets": ["maya-hy4"],
+    "targets": list(targets),
 }
 (build / "MAYA-BUILD.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
 
@@ -215,7 +219,7 @@ for name in (
         shutil.rmtree(path, ignore_errors=True)
     elif path.exists():
         path.unlink()
-print(f"  engine: {exe} (src {meta['src']}, sm_{cuda_archs})", flush=True)
+print(f"  engines: {', '.join(p.name for p in exes)} (src {meta['src']}, sm_{cuda_archs})", flush=True)
 PYEOF
 
 echo "maya installed to ${APPDIR}"

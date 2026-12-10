@@ -53,22 +53,39 @@ BASE_ARGS = [
 #: /v1/models carries none.  These are the families whose own tokenizer is a Hub repo.
 #: A `--tokenizer` after `--` still wins.
 DEFAULT_TOKENIZER = "tencent/Hy4-flash"
+QWEN4_TOKENIZER_REPO = "Qwen/Qwen4-35B-A3B"
+QWEN4_TOKENIZER_REVISION = "849378c8db0d4537b7c6731738147378729d8920"
+QWEN4_TOKENIZER_FILE = "tokenizer-compat/tokenizer.json"
+
+
+def qwen4_tokenizer() -> str:
+    from huggingface_hub import hf_hub_download
+
+    return hf_hub_download(
+        repo_id=QWEN4_TOKENIZER_REPO,
+        revision=QWEN4_TOKENIZER_REVISION,
+        filename=QWEN4_TOKENIZER_FILE,
+    )
+
+
 TOKENIZERS = (
     ("hy4", "tencent/Hy4-flash"),
     ("inkling-2-mini", "thinkingmachines/Inkling-2-Mini"),
     ("inkling-2-small", "thinkingmachines/Inkling-2-Small"),
     ("ling-3.2-air", "inclusionAI/Ling-3.2-air"),
     ("qwen3.8-flash-next", "Qwen/Qwen3.8-Flash-Next"),
+    ("qwen4-35b-a3b", qwen4_tokenizer),
 )
 
 
 def tokenizer_for(model_id: str) -> str:
     """The local tokenizer matching the model the live server says it serves."""
     name = model_id.casefold()
-    return next(
-        (tokenizer for marker, tokenizer in TOKENIZERS if marker in name),
+    tokenizer = next(
+        (tok for marker, tok in TOKENIZERS if marker in name),
         DEFAULT_TOKENIZER,
     )
+    return tokenizer() if callable(tokenizer) else tokenizer
 
 
 def models_at(base: str) -> list[dict]:

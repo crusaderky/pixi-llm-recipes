@@ -517,6 +517,7 @@ def fetch_dflash2(
     data: Path,
     config: Path,
     family: str,
+    model: str,
 ) -> None:
     """The DFlash2 drafter, which no task of this project would otherwise download.
 
@@ -531,17 +532,18 @@ def fetch_dflash2(
     from strata_control import drafting, drafting_fetch
 
     asked = (flag_value(pairs, "--drafter") or "").lower()
-    chosen = ""
+    cfg: dict = {}
     try:
-        record = json.loads(config.read_text(encoding="utf-8"))
-        chosen = str(record.get("drafting") or "").lower()
+        cfg = json.loads(config.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass  # no run config yet, or one this wrapper cannot read
-    if asked != "dflash2" and chosen != "dflash2":
+    if asked != "dflash2" and str(cfg.get("drafting") or "").lower() != "dflash2":
         return
-    if not drafting.supported_model(None, family):
+    model_name = str(cfg.get("model_name") or "")
+    qwen4 = drafting.is_qwen4_model(model_name or model, family=family, cfg=cfg)
+    if not qwen4 and not drafting.supported_model(None, family):
         setup.warn(
-            f"DFlash2 is for Qwen3.8-Flash-Next only (qwen, gyro, unsloth), not {family}: "
+            f"DFlash2 is for Qwen3.8-Flash-Next and Qwen4-35B-A3B only, not {family}: "
             "no drafter is fetched"
         )
         return
@@ -570,9 +572,22 @@ def fetch_dflash2(
     )
     engine = engine_dir / setup.EXE
     try:
-        drafting_fetch.ensure(data, progress=report)
-        if drafting.engine_reads_selector_q4(engine):
-            drafting_fetch.convert_selector(data, progress=report)
+        if qwen4:
+            # Qwen4's engine is the .strata tier's own (`strata-q4-lite`) or the GGUF
+            # build's (`strata`), never the generic `engine/strata` above: which pack the
+            # drafter needs depends on it.
+            backend = str(cfg.get("backend") or "cuda")
+            tier = drafting.is_qwen4_strata_tier(model_name, cfg=cfg, backend=backend)
+            q4_engine = drafting.installed_qwen4_engine_exe(model_name, backend)
+            path = drafting_fetch.ensure_qwen4(
+                data, engine=q4_engine or engine, strata_tier=tier, progress=report
+            )
+            vram = drafting.qwen4_vram_gb(data, q4_engine or engine, strata_tier=tier)
+        else:
+            path = drafting_fetch.ensure(data, progress=report)
+            if drafting.engine_reads_selector_q4(engine):
+                path = drafting_fetch.convert_selector(data, progress=report) or path
+            vram = drafting.vram_gb(data, engine)
     except Exception as exc:  # noqa: BLE001 - a download must not lose a prepared model
         setup.warn(f"the DFlash2 drafter could not be fetched: {exc}")
         setup.warn(
@@ -580,10 +595,7 @@ def fetch_dflash2(
             "partial download resumes"
         )
         return
-    setup.ok(
-        f"DFlash2 drafter: {drafting.pack_path(data, engine)} "
-        f"({drafting.vram_gb(data, engine):.2f} GB of VRAM)"
-    )
+    setup.ok(f"DFlash2 drafter: {path} ({vram:.2f} GB of VRAM)")
 
 
 def trim_mtp_inputs(setup: ModuleType, data: Path) -> None:
@@ -763,7 +775,7 @@ def main() -> int:
             trim_mtp_inputs(setup, data)
 
     # On both paths: a model prepared by an earlier run needs its drafter pack too.
-    fetch_dflash2(setup, pairs, data, config, family)
+    fetch_dflash2(setup, pairs, data, config, family, model)
 
     # setup.py's start path ignores --context, so the context strata.ini asks for is applied
     # to the config itself -- before the `--no-start` return as well, so an install leaves a

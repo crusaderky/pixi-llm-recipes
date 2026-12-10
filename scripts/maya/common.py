@@ -149,6 +149,7 @@ MANIFESTS = {
     "deepseek": "tools/ds4/download.json",
     "minimax": "tools/mm3/download.json",
     "ik2": "tools/ik2/download.json",
+    "qwen4moe": "tools/qwen4/download.json",
 }
 
 
@@ -515,7 +516,7 @@ def split_model(app: Path, model: str | None) -> tuple[str, str | None] | None:
     if not model:
         return None
     q = quants(app)
-    for family, key, _shown, setup_id in q.QUANTS:
+    for family, key, _shown, setup_id in (*q.QUANTS, *q.QWEN4_QUANTS):
         if setup_id == model or (family and f"{family}-{key}" == model):
             return family, key
     return None

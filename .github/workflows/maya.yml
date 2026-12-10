@@ -20,15 +20,15 @@ jobs:
   build:
     name: linux-64 engine compile
     runs-on: ubuntu-latest
-    # The maya-hy4 engine compiles from source on every cache miss; no GPU is
-    # needed (nvcc only). Model files are never touched.
-    timeout-minutes: 120
+    # The maya-hy4 and maya-qwen4moe engines compile from source on every cache
+    # miss; no GPU is needed (nvcc only). Model files are never touched.
+    timeout-minutes: 180
     steps:
       - name: Checkout
         uses: actions/checkout@v6
 
       # Builds the local maya path recipe: app tree, pinned llama.cpp commit and
-      # the maya-hy4 engine.
+      # both engines.
       - uses: prefix-dev/setup-pixi@v0
         with:
           pixi-version: v0.85.0
@@ -37,20 +37,21 @@ jobs:
           locked: true
 
       # The environment carries no compiler, so a recipe that silently stopped
-      # compiling would leave build/maya-hy4 absent here.
-      - name: Check the compiled engine and its stamp
+      # compiling would leave its engine absent here.
+      - name: Check the compiled engines and their stamp
         timeout-minutes: 10
         run: |
           pixi run -e maya bash -s <<'EOF'
           set -euo pipefail
           test -x "$CONDA_PREFIX/opt/maya/build/maya-hy4"
+          test -x "$CONDA_PREFIX/opt/maya/build/maya-qwen4moe"
           test -f "$CONDA_PREFIX/opt/maya/third_party/llama.cpp/CMakeLists.txt"
           test -f "$CONDA_PREFIX/opt/maya/BUILD.json"
           python - <<'PY'
           import json, os, pathlib
           prefix = pathlib.Path(os.environ["CONDA_PREFIX"])
           build = json.loads((prefix / "opt/maya/build/MAYA-BUILD.json").read_text())
-          assert build["targets"] == ["maya-hy4"], build["targets"]
+          assert build["targets"] == ["maya-hy4", "maya-qwen4moe"], build["targets"]
           assert build["archs"] == [86], build["archs"]  # recipe default
           app = json.loads((prefix / "opt/maya/BUILD.json").read_text())
           assert app["llama_dir"] == "third_party/llama.cpp", app
@@ -65,10 +66,12 @@ jobs:
         run: |
           pixi run -e maya bash -s <<'EOF'
           set -euo pipefail
-          missing=$(LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$CONDA_PREFIX/lib64" \
-            ldd "$CONDA_PREFIX/opt/maya/build/maya-hy4" | grep 'not found' || true)
-          if [ -n "$missing" ]; then
-            echo "unresolved links: $missing" >&2
-            exit 1
-          fi
+          for engine in maya-hy4 maya-qwen4moe; do
+            missing=$(LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$CONDA_PREFIX/lib64" \
+              ldd "$CONDA_PREFIX/opt/maya/build/$engine" | grep 'not found' || true)
+            if [ -n "$missing" ]; then
+              echo "$engine: unresolved links: $missing" >&2
+              exit 1
+            fi
+          done
           EOF
