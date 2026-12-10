@@ -127,18 +127,20 @@ On Ubuntu 24.04, strata cause random restarts of the whole X server.
 supports different models. Profiles live in `maya.ini`; the default port is **8086**.
 
 ```bash
-pixi install -e maya         # the app, the engine (compiled here) and the Python runtime
+pixi install -e maya         # the app, engines, and Python runtime
 pixi r maya-install Hy4      # fetch the model files, link them, build the pack, write the config
+pixi r maya-install Qwen4
 pixi r maya-start Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
+pixi r maya-start Qwen4
 pixi r maya-restart Hy4      # restart a named model
 pixi r maya-stop             # stop whichever profile is running
 pixi r maya-help Hy4         # every parameter you can put in that profile
 ```
 
-GGUFs are downloaded in `~/.cache/huggingface/hub`, shared with llama.cpp; everything
-else is stored transitorily inside `.pixi/env/maya`. Both pi launchers add every profile
-in `maya.ini` as a model of the `maya` provider, with the same merge rule as Strata.
-Like Strata, Maya is exposed to `systemd-oomd`; `pixi r install-oomd` prevents the issue.
+GGUFs are downloaded in `~/.cache/huggingface/hub`, shared with llama.cpp and Strata.
+Both pi launchers add every profile in `maya.ini` as a model of the `maya` provider.
+Like Strata, Maya is exposed to `systemd-oomd`; `pixi r install-oomd` prevents the
+issue.
 
 ## Models
 
@@ -151,13 +153,14 @@ the router started with `pixi r llamacpp-start`.
 
 | Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 346 tok/s           | 25 tok/s           | ✅     |
+| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
 | Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
 | llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | 🔴     |
 | Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,700 tok/s         | 61 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
-| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 21.2 GiB<sup>3</sup> | 3,880 tok/s         | 230 tok/s          | ✅     |
-| llama.cpp             | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 21.1 GiB<sup>3</sup> | 1,074 tok/s         | 90 tok/s           | ✅     |
+| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 19.9 GiB<sup>3</sup> | 4,465 tok/s         | 253 tok/s          | ✅     |
+| llama.cpp             | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 20.5 GiB<sup>3</sup> | 1,125 tok/s         | 123 tok/s          | ✅     |
+| Maya                  | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8/q8     | 18.8 GiB<sup>3</sup> | 191 tok/s           | 84 tok/s           | 🔴     |
 | Strata                | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
 | llama.cpp             | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
@@ -250,6 +253,8 @@ Skills under `.agents/skills/` are available only when pi starts in this reposit
 - `update-herdr-file-viewer` — update [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
 - `update-herdr` — update [Herdr](https://herdr.dev/)
 - `update-llama-cpp` — update both llama.cpp recipes
+- `update-maya` — update the Maya recipe (version pin, the llama.cpp commit and requirements)
+  and rebuild its engines
 - `update-opendesign` — update the OpenDesign recipe and rebuild the `design` environment
 - `update-pi-extensions` — refresh pinned Pi extension versions
 - `update-strata` — update the Strata recipe (version pin, the llama.cpp commit its

@@ -1,18 +1,18 @@
 context:
   # Project Maya release to package (the git tag is v${version}).
-  version: "1.2.5"
+  version: "1.2.10"
 
   # The llama.cpp commit Maya's setup.py pins (LLAMA_CPP_COMMIT) and builds every
-  # engine against. It is a second git source because the recipe compiles `maya-hy4`
-  # against it and installs it under opt/maya/third_party/llama.cpp, so neither the
+  # engine against. It is a second git source because the recipe compiles both
+  # engines against it and installs it under opt/maya/third_party/llama.cpp, so neither the
   # build nor a later pack rebuild downloads it. Keep in sync when bumping the
   # version - build.sh refuses a mismatch.
   llama_cpp_commit: "3cf03257f219afbe7334045ff7c6a06ac68c627d"
 
-  # CUDA architectures `maya-hy4` is compiled for, semicolon- or comma-separated
+  # CUDA architectures both engines are compiled for, semicolon- or comma-separated
   # (86 = RTX 30 series, 120 = RTX 50). Another card needs e.g.
   # `MAYA_CUDA_ARCHITECTURES=89,120 pixi install -e maya`: there is no compiler in
-  # the environment, so the engine cannot be rebuilt on the machine that runs it.
+  # the environment, so the engines cannot be rebuilt on the machine that runs it.
   cuda_architectures: ${{ env.get("MAYA_CUDA_ARCHITECTURES", default="86") }}
 
 package:
