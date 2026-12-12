@@ -30,6 +30,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from common import (  # noqa: E402
     PROFILE_ENV,
+    app_dirs,
     profiles,
     read_ini,
     resolve_context,
@@ -41,6 +42,7 @@ from common import (  # noqa: E402
 
 try:
     active = select_profile(os.environ.get(PROFILE_ENV))
+    installed = bool(app_dirs())
     rows = []
     for section, _aliases in profiles():
         # STRATA_* overrides name the profile being *run*, not every profile in the file.
@@ -52,7 +54,9 @@ try:
                 continue
             # no Strata installation: no family table to name the model, so the active
             # profile falls back to a generic entry
-            model = resolve_model_name(pairs) or ("strata" if section == active else None)
+            model = resolve_model_name(pairs) if installed else None
+            if not model and not installed and section == active:
+                model = "strata"
         except SystemExit:
             continue
         if model:
