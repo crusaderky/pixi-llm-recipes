@@ -13,13 +13,13 @@ build:
     env:
       # Space-separated full `pi install` sources, consumed by both build scripts.
       PLUGINS: >-
-        npm:pi-btw@0.9.0
+        npm:pi-btw@0.10.0
         npm:pi-caveman@1.0.12
         npm:pi-intercom@0.19.0
-        npm:pi-llama-cpp@0.23.2
+        npm:pi-llama-cpp@0.25.0
         npm:pi-web-access@0.48.0
         npm:pi-subagents@0.90.0
-        npm:pi-token-speed@0.13.1
+        npm:pi-token-speed@0.14.0
         npm:@juicesharp/rpiv-ask-user-question@2.16.0
         npm:@tmustier/pi-usage-extension@0.10.2
 

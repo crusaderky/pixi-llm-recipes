@@ -4,8 +4,8 @@ context:
   sha256_stable_x86_64: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
   sha256_stable_aarch64: 17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
   # Preview release (Windows — from preview.json; Windows builds are preview-only)
-  version_preview: preview-2026-10-14-fbd2ae23927f
-  sha256_preview_win_64: e986eb2ba143ad9ad985469b1a1f45a52e113b84fbe0a18623b378528f884f91
+  version_preview: preview-2026-12-05-47171967debc
+  sha256_preview_win_64: a7f1c93c17175af7769b6e7ae6c06c8d8d15975a9ff9536081f65da6c43c4c79
 
 package:
   name: herdr
