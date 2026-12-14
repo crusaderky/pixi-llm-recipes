@@ -1,12 +1,14 @@
 ---
 name: update-strata
-description: Update the strata conda recipe to the latest Strata release — bump the `version` pin, re-sync the llama.cpp commit and run requirements from the tagged setup.py, rebuild the env and smoke-test the server. Use when asked to "update strata" or "bump strata".
-compatibility: Requires network access to github.com (git ls-remote, gh api) and an NVIDIA host with conda's CUDA 13.1 for the rebuild. Designed for the pixi-llm-recipes project.
+description: Update the strata conda recipe to the latest Strata release — bump the `version` pin, re-sync the llama.cpp commit and run requirements from the tagged setup.py, rebuild the engine only when the version increased, and leave restart to the user. Use when asked to "update strata" or "bump strata".
+compatibility: Requires network access to github.com (git ls-remote, gh api) and conda's CUDA 13.1 toolchain for the engine rebuild; no running GPU host or prepared model files are needed. Designed for the pixi-llm-recipes project.
 allowed-tools: Bash Read Edit
 ---
 
 `pixi-recipes/strata/` packages the Strata app tree **and** compiles its C++/CUDA engine: a
-version bump rebuilds the engine for that tag, and the vendored llama.cpp commit moves with it.
+version increase rebuilds the engine for that tag, and the vendored llama.cpp commit moves with
+it. A no-op update rebuilds nothing. This skill never restarts Strata: tell the user Strata
+changed and they should restart it themselves.
 
 ## What a bump touches
 
@@ -28,6 +30,11 @@ Hugging Face pins are **not** ours: `HF_REVISIONS` (`setup.py`) and `PINNED_REVI
 > a release title. The candidate must be strictly newer than the current pin, and
 > `prerelease`/`draft` releases are skipped unless the current pin is itself one.
 
+> ⚠ **Rebuild on a version increase only; leave the restart to the user.** Run the engine
+> rebuild (`pixi install -e strata`) only when the new tag is strictly newer than the current
+> pin. Do not run `strata-install`, `strata-start`, `strata-stop`, `strata-restart`, or any
+> request against a live server. Report the change and let the user prepare and restart Strata.
+
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
 > choosing, not the fork the llama-cpp recipes pin. The engine links that ggml and the runtime
 > tools (`iq_pack.py`, `pack_index.py`, the tokenizer builder) read GGUFs through that commit's
@@ -48,7 +55,7 @@ gh api repos/Niko1221/Strata/releases --jq '.[0:6] | .[] | "\(.tag_name) prerele
 
 Read the release bodies of **every** version between the current pin and the target: that is
 where a pack-format change ("re-prepare"), a new engine argument or a new `.venv` requirement
-is announced, and Phase 4 needs that answer.
+is announced, and the handoff needs that answer.
 
 ## Phase 2 — read the new tag
 
@@ -82,43 +89,24 @@ start fails. That is a Phase 3 edit to `build.sh`, not a pin.
 `version:` (no `v`), `llama_cpp_commit:`, and the `run:` list if it changed. Leave `build.number`
 at `0`, and leave the `skip:` list, `dynamic_linking`, and the CUDA requirements alone.
 
-## Phase 4 — rebuild and smoke-test
+## Phase 4 — rebuild the engine only
+
+Run the rebuild only when `version:` actually increased:
 
 ```bash
+pixi lock
 pixi install -e strata              # ~5-9 min: compiles the engine + image encoder for the new sources
-pixi run -e strata strata-install   # re-prepares: re-verifies the model, rewrites the run config
-pixi run -e strata strata-start   # ~40 s warm, then /health says "loaded": true
-curl -s http://127.0.0.1:8082/health
-pixi run -e strata strata-stop
 ```
 
-(`8082` is what `strata.ini` sets; `pixi run -e strata strata-help` prints the port and every
-other parameter the wrapper is about to pass.)
+If nothing moved, skip the rebuild and say so. `pixi install -e strata` **is safe from the
+bwrap sandbox**, unlike `-e agents`: no host file is bind-mounted over the strata prefix. The
+compile is the slow part; it does not touch the pack, the model, or the running server.
 
-- `pixi install -e strata` **is safe from the bwrap sandbox**, unlike `-e agents`: no host file
-  is bind-mounted over the strata prefix. The compile is the slow part; it does not touch the
-  pack or the model.
-- Run `strata-install` after a bump even though the model is already prepared: it re-prepares
-  whatever `strata.ini` says right now, and the run config
-  (`$CONDA_PREFIX/opt/strata/strata-<tag>.json`) carries the engine arguments and the context
-  size — a plain `strata-start` reuses an existing config unless the preparation signature in
-  `<data-dir>/prepared/<tag>.json` moved. `strata-install` is also the cheapest interface test:
-  it exercises the `FAMILIES`/`MODELS`/`--gguf-dir` paths in the wrapper (~2 min, no download).
-- The pack (`~/.cache/strata-data/packs/<tag>`) and the MTP layer
-  (`~/.cache/strata-data/mtp/rt`) carry **no version stamp**; setup.py only checks that their
-  files exist. If the release notes mention a pack or `rt` format change, or the smoke test
-  fails, or drafting is dead (`draft_n_accepted: 0`), rebuild both from scratch:
-
-  ```bash
-  rm -rf "${HOME}/.cache/strata-data/packs" "${HOME}/.cache/strata-data/mtp"
-  pixi run -e strata strata-install   # pack ~2 min; re-fetches the ~5 GB of MTP tensors
-  ```
-
-  The re-fetch is expected: `scripts/strata/run.py` trims the MTP build inputs after every
-  successful prep.
-- Evidence lives in `strata.log` (repo root, the start/stop messages) and
-  `$CONDA_PREFIX/opt/strata/strata-<tag>.log` (the engine's own load log — the `strata mtp: draft
-  layer loaded` and `expert cache` lines).
+Do not run `strata-install`, `strata-start`, `strata-restart`, `strata-stop`, or any request
+against a live server. The pack (`~/.cache/strata-data/packs/<tag>`), MTP layer
+(`~/.cache/strata-data/mtp/rt`), run config and server process stay as they are. If the release
+notes announce a pack or `rt` format change, put that in the handoff instead of deleting caches
+here.
 
 ## Phase 5 — interface checklist
 
@@ -196,9 +184,10 @@ Check the engine log says `prompt kernels: … on the fused kernels` instead of 
 - llama_cpp_commit: <old> → <new>   (from the tag's setup.py LLAMA_CPP_COMMIT)
 - requirements.run: <added, or "unchanged">
 - engine rebuilt for sm_86; STRATA_CUDA_ARCHITECTURES untouched
-- smoke test: /health "loaded": true, decode <n> tok/s, MTP draft accepted <n>/<n>
 - interface touch points: all present | MISSING <list>
-- pack/MTP re-prepared: no | yes (why)
+- restart: not done — user restarts Strata
+- handoff: "Strata changed to <version>; the engine was rebuilt. I did not restart it — restart Strata yourself when ready."
 ```
 
-When nothing moved, say so explicitly. Finish with `pixi r lint`.
+When nothing moved, say so explicitly, skip the rebuild, and report that no restart was needed.
+Finish with `pixi r lint`.

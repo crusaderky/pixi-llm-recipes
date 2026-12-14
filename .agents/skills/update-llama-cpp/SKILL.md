@@ -1,7 +1,7 @@
 ---
 name: update-llama-cpp
 description: Update both llama-cpp conda recipes (source + binary) to the newest usable release of whatever fork each one pins. The source recipe follows the newest git tag; the binary recipe the newest tag that publishes release assets. Use when asked to bump llama-cpp to a newer version.
-compatibility: Uses `scripts/llama-cpp-changelog.py`, which works from a local commits-only clone cached at `~/.cache/llama-cpp-changelog/<owner>-<repo>.git`. No `gh` CLI or token needed; the PR section is skipped without GitHub auth.
+compatibility: Uses only remote tag and release metadata; no local llama.cpp checkout, `gh` CLI, or token is needed.
 allowed-tools: Bash Read Edit
 ---
 
@@ -13,20 +13,26 @@ uncommented; the commented ones are reference variants. The source `source:` blo
 interpolates `${{ fork }}` / `${{ version }}`; the binary recipe also interpolates
 `asset_prefix` (`llama` for mainline, `beellama` for beellama). There is no commit-SHA field.
 
-**The active fork tag carries commits the recipe depends on.** `crusaderky-b13046` is upstream
-`b13046` plus the fork's `crusaderky` branch: the llama-perplexity collision probability measure
-and the exemption that lets `models.ini`'s `[Hy4-Flash]` load its Engram table (f8_e4m3, no
-`.scale`, which the graph never scales). A bump therefore means: fetch upstream's new tag into
-`../llama.cpp`, rebase the `crusaderky` branch onto it there, push the branch, tag it
-`crusaderky-<upstream tag>`, push the tag, and only then change `version:` here. Pointing this
-recipe at a plain mainline tag makes Hy4-Flash stop loading — check with
-`pixi r llama-benchy --model Hy4-Flash`.
+**The active fork tag carries commits the recipe depends on.** Treat each active pin as a
+unit: only replace its `version:` with a newer tag from the same fork and the same tag
+family. Do not assume a fork tag and a mainline tag with similar names are interchangeable,
+and do not infer or describe the fork's patch contents as part of an update.
 
 **Guardrails — violating any item means STOP, not update:**
 
 > ⚠ **Never change `fork:` or `asset_prefix` in this skill.** Switching forks is a separate,
 > explicit user request; a version bump only edits `version:` strings. Each recipe may pin
 > its own fork; leave both pins as they are.
+
+> ⚠ **The `crusaderky/llama.cpp` fork MUST NOT BE TOUCHED, ever, unless the user explicitly
+> asks about it.** This skill never clones, fetches into, checks out, rebases, commits, tags,
+> pushes, patches, or otherwise modifies that fork or any local `crusaderky` git tree. Only
+> read remote tag and release metadata and edit `version:` in this repo. If the user
+> explicitly asks about that fork, stop applying this skill and handle it as a separate
+> request.
+
+> ⚠ **No local llama.cpp git tree is part of this skill.** Never fetch, rebase, patch, tag,
+> or push a local checkout. Verify tags remotely; edit only the recipes in this repo.
 
 > ⚠ **Use git tags, never branches.** `version:` must be an exact name returned under
 > `refs/tags/` by `git ls-remote --tags --refs`. A branch named `v0.4.7` is not a pin.

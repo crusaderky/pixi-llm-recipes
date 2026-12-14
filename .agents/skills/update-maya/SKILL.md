@@ -1,13 +1,15 @@
 ---
 name: update-maya
-description: Update the maya conda recipe to the latest Project Maya release — bump the `version` pin, re-sync the llama.cpp commit and run requirements from the tagged setup.py, reinstall the env, re-prepare a profile and smoke-test the server. Use when asked to "update maya" or "bump maya".
-compatibility: Requires network access to github.com and huggingface.co, plus an NVIDIA host with the profile's model files already in ~/.cache. Designed for the pixi-llm-recipes project.
+description: Update the maya conda recipe to the latest Project Maya release — bump the `version` pin, re-sync the llama.cpp commit and run requirements from the tagged setup.py, and rebuild the engine only when the version increased. Do not restart Maya; tell the user Maya changed and they should restart it themselves. Use when asked to "update maya" or "bump maya".
+compatibility: Requires network access to github.com and conda's CUDA build toolchain for the engine rebuild; no running GPU host or model files are needed. Designed for the pixi-llm-recipes project.
 allowed-tools: Bash Read Edit
 ---
 
 `pixi-recipes/maya/` ships the app tree, the llama.cpp source the engines compile against, and
 the engine this project deploys (`maya-hy4`, compiled at package build time). The environment
-has no compiler, so a version bump's package build is also the one engine rebuild.
+has no compiler, so a version bump's package build is also the one engine rebuild. Rebuild only
+when `version:` actually increased; a no-op update rebuilds nothing. This skill never restarts
+Maya: tell the user Maya changed and they should restart it themselves.
 
 ## What a bump touches
 
@@ -29,11 +31,16 @@ at run time — no edit here. `maya.ini` is a choice of profile, not a pin.
 > ⚠ **Tags only, from `refs/tags/`.** Never a branch, never a commit SHA. The candidate must be
 > newer than the current pin (never a downgrade).
 
+> ⚠ **Rebuild on a version increase only; leave the restart to the user.** Run the engine
+> rebuild (`pixi install -e maya`) only when the new tag is strictly newer than the current
+> pin. Do not run `maya-start`, `maya-restart`, `maya-stop`, `maya-install`, or any chat or
+> benchmark request. Report the change and let the user prepare and restart Maya.
+
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
 > choosing, and not the fork the llama-cpp recipes pin.
 
 > ⚠ **A bump changes pins, not code.** Do not touch `build.sh`, `scripts/maya/run.py`,
-> `scripts/maya/common.py` or the lifecycle scripts unless the smoke test proves an interface
+> `scripts/maya/common.py` or the lifecycle scripts unless the rebuild proves an interface
 > break — and report it before rewriting anything. Not `maya.ini` either.
 
 > ⚠ **`pixi.lock` is generated.** Regenerate with `pixi lock`; never hand-edit it.
@@ -52,28 +59,20 @@ at run time — no edit here. `maya.ini` is a choice of profile, not a pin.
    if `PY_PACKAGES` grew or shrank. Leave the CUDA pin, the toolchain requirements and the
    `skip` rules alone unless that release says otherwise.
 
-4. **Reinstall and prepare.**
-   `pixi lock` → `pixi install -e maya` → `pixi r maya-install <profile>`. The build compiles
-   `maya-hy4` for `cuda_architectures` and writes `build/MAYA-BUILD.json`; `maya-install` then
-   links the model files out of the cache again, re-verifies them and rebuilds the pack in the
-   new tree. An engine build that stops is reported with the compilers' last lines: check the
-   recipe's `cuda-nvcc` build requirement, then that `llama_cpp_commit` matches.
+4. **Rebuild the engine (only when the version moved).**
+   `pixi lock` → `pixi install -e maya`. The build compiles `maya-hy4` for
+   `cuda_architectures` and writes `build/MAYA-BUILD.json`; it does not prepare a model or
+   touch a running server. An engine build that stops is reported with the compilers' last
+   lines: check the recipe's `cuda-nvcc` build requirement, then that `llama_cpp_commit`
+   matches. If nothing moved, skip this step and say so.
 
-5. **Smoke-test.**
-   `pixi r maya-start <profile>` → `/v1/models` lists the profile's model with `"loaded"` and
-   `meta.n_ctx`; `/health` shows the same `version` as the recipe; one
-   `POST /v1/chat/completions` answers with `reasoning_content`, not an error. Then
-   `pixi r llama-benchy-maya` (a couple of minutes) to confirm throughput did not collapse, and
-   `pixi r maya-stop`.
+5. **No restart, no smoke test.** Do not run `maya-start`, `maya-restart`, `maya-stop`,
+   `maya-install`, `llama-benchy-maya`, or any llama-server command. Maya's model files, pack,
+   run config and server process are the user's to manage. Tell the user: "Maya changed to
+   <version>; the engine was rebuilt. I did not restart it — restart Maya yourself when
+   ready."
 
-6. **Cross-check the llama.cpp entry.** `models.ini`'s `[Hy4-Flash]` names the same GGUF
-   (`hf = peasantsmith/Hy4-Flash-Maya-GGUF:Maya-S`, which resolves to the blobs Maya already
-   cached): `pixi run -e llamacpp-source-cuda llamacpp-start` +
-   `pixi r llama-benchy --model Hy4-Flash` proves it. If upstream llama.cpp now accepts the
-   unscaled `per_layer_token_embd.weight` (see AGENTS.md), the binary envs work too — re-measure
-   and update the README note.
-
-7. **Finish.** `pixi r lint`, then report the old and new pins, both llama.cpp commits, the
-   engine build time, the smoke-test evidence, and the new throughput next to the old one.
-   `git diff --stat` must show only `pixi-recipes/maya/recipe.yaml`, `pixi.lock` and — if the
-   numbers moved — the README row.
+6. **Finish.** `pixi r lint`, then report the old and new pins, both llama.cpp commits, the
+   engine build time, and any interface break found in the build. `git diff --stat` must show
+   only `pixi-recipes/maya/recipe.yaml`, `pixi.lock` and — if the numbers moved — the README
+   row.
