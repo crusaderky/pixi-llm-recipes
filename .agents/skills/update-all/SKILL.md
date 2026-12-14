@@ -31,8 +31,8 @@ again.
 Run each sub-skill in order, then report. Skip nothing; report "already at latest" where
 nothing moved.
 
-1. **update-llama-cpp** — bumps the active `version:` pin in both `llama-cpp-source` and
-   `llama-cpp-binary`; the source follows the newest git tag, the binary the newest tag with
+1. **update-llamacpp** — bumps the active `version:` pin in both `llamacpp-source` and
+   `llamacpp-binary`; the source follows the newest git tag, the binary the newest tag with
    release assets. Never changes `fork:` or `asset_prefix:`.
 2. **update-pi-extensions** — npm pins in the `PLUGINS` list.
 3. **update-herdr-file-viewer** — version + two SHA-256 digests.

@@ -1,7 +1,7 @@
 ---
-name: llama-cpp-changelog
-description: Summarize changes between two llama.cpp refs, for any fork, from `scripts/llama-cpp-changelog.py`.
-compatibility: Tags/commits print without GitHub auth from a cached commits-only git clone (`LLAMA_CPP_CHANGELOG_CACHE` overrides its path); the PR section needs GITHUB_TOKEN/GH_TOKEN for GraphQL. A `--no-git` session blocks the network clone fallback — use the default mode.
+name: llamacpp-changelog
+description: Summarize changes between two llama.cpp refs, for any fork, from `scripts/llamacpp-changelog.py`.
+compatibility: Tags/commits print without GitHub auth from a cached commits-only git clone (`LLAMACPP_CHANGELOG_CACHE` overrides its path); the PR section needs GITHUB_TOKEN/GH_TOKEN for GraphQL. A `--no-git` session blocks the network clone fallback — use the default mode.
 allowed-tools: Bash Read
 ---
 
@@ -15,13 +15,13 @@ All optional, given as `from=<ref>`, `to=<ref>`, `repo=<owner/name>`.
 - **`to`** — ending ref. Defaults to the repo's latest stable `bNNNN` / `vX.Y.Z` release;
   `preview-*` and other pre-release tags are skipped.
 - **`repo`** — defaults to the active `fork:` in
-  `pixi-recipes/llama-cpp-source/recipe.yaml`.
+  `pixi-recipes/llamacpp-source/recipe.yaml`.
 
 ## 1. Run the script
 
 ```bash
-pixi r llama-cpp-changelog [<from>] [<to>]        # or --from <ref> --to <ref>
-pixi r llama-cpp-changelog --repo <owner/name> …
+pixi r llamacpp-changelog [<from>] [<to>]        # or --from <ref> --to <ref>
+pixi r llamacpp-changelog --repo <owner/name> …
 ```
 
 The first run is slow (commits-only clone, cached per fork): dump stdout to a temp file

@@ -41,10 +41,10 @@ scripts/
   git-guards/                # git/gh PATH wrappers + hook farm
   install/{pi,opendesign,herdr,gh,herdr.desktop,herdr.png}
   gguf_common.py kv_cache_common.py perplexity_common.py   # shared, stdlib-only
-  perplexity.py perplexity-report.py gguf-meta-extract.py llama-cpp-changelog.py
+  perplexity.py perplexity-report.py gguf-meta-extract.py llamacpp-changelog.py
 pixi-recipes/
-  llama-cpp-source/    recipe.yaml variants.yaml build.sh patches/
-  llama-cpp-binary/    recipe.yaml variants.yaml build.sh build.bat
+  llamacpp-source/    recipe.yaml variants.yaml build.sh patches/
+  llamacpp-binary/    recipe.yaml variants.yaml build.sh build.bat
   strata/              recipe.yaml build.sh   # app + engine + image encoder
   maya/                recipe.yaml build.sh   # app tree + pinned llama.cpp source
   opendesign/          recipe.yaml build.sh   # daemon + static web UI
@@ -53,21 +53,21 @@ pixi-recipes/
 
 ## Features & Environments (`pixi.toml`)
 
-| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                              |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `llamacpp-start`, `perplexity`                                                                                                 |
-| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llama-cpp` to one recipe + backend flag                                           | —                                                                                                                                                                                                  |
-| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                  |
-| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                             |
-| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                  |
-| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                            |
-| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                  |
-| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                        |
-| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                               |
-| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `strata-start`, `strata-stop`, `strata-restart`, `strata-install`, `strata-help`                                                                                                                   |
-| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `maya-start`, `maya-stop`, `maya-restart`, `maya-install`, `maya-help`                                                                                                                             |
-| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llama-cpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
-| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                       |
+| Feature                                           | Adds                                                                                    | Tasks                                                                                                                                                                                             |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `llamacpp`                                        | python + pydantic + pyyaml (sweeper); pairs with one backend feature                    | `llama-help`, `llama-version`, `llama-hello`, `llama-list-devices`, `llamacpp-start`, `perplexity`                                                                                                |
+| `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}` | pins `llamacpp` to one recipe + backend flag                                            | —                                                                                                                                                                                                 |
+| `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                 |
+| `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                            |
+| `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                 |
+| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                           |
+| `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                 |
+| `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                       |
+| `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                              |
+| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `strata-start`, `strata-stop`, `strata-restart`, `strata-install`, `strata-help`                                                                                                                  |
+| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `maya-start`, `maya-stop`, `maya-restart`, `maya-install`, `maya-help`                                                                                                                            |
+| `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llamacpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
+| `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                      |
 
 Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `agents` = `pi` + `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint`, `strata` and `maya` are their features alone.
 
@@ -75,15 +75,15 @@ Ports: llama-server 9931, Strata 8082 (`strata.ini`), Maya 8086 (`maya.ini`).
 
 Root tasks present everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux install tasks: `install-apparmor`, `install-bin`, `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`, `install-oomd`, `install` (all seven), `uninstall`. Only the `llamacpp` tasks need `-e <env>`.
 
-## llama-cpp recipes
+## llamacpp recipes
 
-Each recipe holds all backends: the `backend` matrix in `variants.yaml` is re-exported as a build flag, which `pixi.toml` selects (`llama-cpp = { path = "pixi-recipes/llama-cpp-source", flags = ["cuda"] }`). Backend requirements and the ROCm `dynamic_linking` exemptions are gated with `if: backend == "…"`; unsupported platforms `skip`. Package name `llama-cpp`, build string `${{ backend }}_${{ build_number }}`.
+Each recipe holds all backends: the `backend` matrix in `variants.yaml` is re-exported as a build flag, which `pixi.toml` selects (`llamacpp = { path = "pixi-recipes/llamacpp-source", flags = ["cuda"] }`). Backend requirements and the ROCm `dynamic_linking` exemptions are gated with `if: backend == "…"`; unsupported platforms `skip`. Package name `llamacpp`, build string `${{ backend }}_${{ build_number }}`.
 
 ### Fork pinning
 
 Each recipe's `context:` block lists several `fork:` / `version:` pairs, exactly one uncommented. The source recipe pins `crusaderky/llama.cpp` at `crusaderky-b13046` (mainline `b13046` plus the fork's own patches — do not repoint it at a plain mainline tag, see [Project Maya](#project-maya-maya-env-mayaini)); the binary recipe pins mainline `ggml-org/llama.cpp` at `b12992`. Commented-out pins (mainline, beellama `v0.5.0`, `beellama-staging-v0.5.0-r3`) are kept as references. There is no commit-SHA field: the source recipe clones `${{ fork }}` at tag `${{ version }}`, the binary recipe downloads `<asset_prefix>-<version>-bin-…` release assets.
 
-**Never change `fork:`** without an explicit request; it is a deliberate choice. Version bumps use the **update-llama-cpp** skill, which keeps tag families intact: `bNNNN` → newer `bNNNN`, stable `vX.Y.Z` → newer stable, preview → exact stable when it exists.
+**Never change `fork:`** without an explicit request; it is a deliberate choice. Version bumps use the **update-llamacpp** skill, which keeps tag families intact: `bNNNN` → newer `bNNNN`, stable `vX.Y.Z` → newer stable, preview → exact stable when it exists.
 
 ### Source build
 
@@ -120,7 +120,7 @@ Adding a backend: add it to both `variants.yaml` matrices, add a `case` to `buil
 | `strata`            | Strata app tree plus C++/CUDA engine and image encoder, compiled at install time.                                                                                          |
 | `opendesign`        | OpenDesign daemon + static UI, built from the pinned tag with conda Node + pnpm.                                                                                           |
 
-Both `herdr` recipes set `dynamic_linking.binary_relocation: false`: rattler-build's patchelf pass corrupts the static-pie musl Linux binaries. `inject-herdr-file-viewer.sh` merges the plugin into `~/.config/herdr/plugins.json` from `run-herdr.sh`, before the `PIXI`/`CONDA` env is stripped. Version bumps for all of these plus `llama-cpp` have skills in `.agents/skills/`; `update-all` chains them and refreshes the lockfile.
+Both `herdr` recipes set `dynamic_linking.binary_relocation: false`: rattler-build's patchelf pass corrupts the static-pie musl Linux binaries. `inject-herdr-file-viewer.sh` merges the plugin into `~/.config/herdr/plugins.json` from `run-herdr.sh`, before the `PIXI`/`CONDA` env is stripped. Version bumps for all of these plus `llamacpp` have skills in `.agents/skills/`; `update-all` chains them and refreshes the lockfile.
 
 ## Strata (`strata` env, `strata.ini`)
 
@@ -336,9 +336,9 @@ Range-fetches only GGUF headers (8 MiB → 512 MiB) to dump per-tensor CSV and s
 
 Architecture knowledge absent from GGUFs lives in tables here, mirroring llama.cpp: `_ARCH_SWA_PATTERN`, `_ARCH_FULL_ATTN_INTERVAL` (hybrids with scalar `head_count_kv`), `_recurrent_state_group()`, `_ARCH_MTP_NO_CACHE`, `_ARCH_INDEXER_KV`, `_ARCH_INDEXER_SIDE_CACHE` with `_INDEXER_KPOOL_ROW_SLOTS`, `_ARCH_INDEXER_TOP_K_GATED`, `_ple_conv_state_group()`, `_ARCH_K_ONLY_CACHE`, `_ARCH_NO_KVARN`, `_DSV4_HYBRID_FULL` (`ernie5_5`: per-layer `compress_ratios` pick the layer group **and** the row width — ratio 0 is a full-context `[kv | rope | indexer key]` row, ratio 128 is a compressed `hca` cache, its 128-token raw window and the f32 compressor state, all at `key_length_swa`), `_ARCH_EXACT_KV` (graphs that assert an unquantized K, so only an unquantized f16 / bf16 KV cache can run), `_loop_schedule` (repeated passes and aliased visits), DeepSeek-V4 / V4.1 side caches, and SWA tail clamps. `-v` adds the per-group KV derivation.
 
-### `scripts/llama-cpp-changelog.py`
+### `scripts/llamacpp-changelog.py`
 
-Deterministic markdown changelog between git refs of any fork. Defaults: repo = active `fork:` in the source recipe (`--repo` overrides), `from` = recipe's `# Last sync with main at <tag>` comment if present, else that fork's active/commented pin, `to` = latest stable `bNNNN`/`vX.Y.Z` tag. Commits-only git clone cache per fork at `~/.cache/llama-cpp-changelog/<owner>-<repo>.git` (`LLAMA_CPP_CHANGELOG_CACHE` overrides); PR bodies need `GITHUB_TOKEN`/`GH_TOKEN`. The **llama-cpp-changelog** skill summarizes its output.
+Deterministic markdown changelog between git refs of any fork. Defaults: repo = active `fork:` in the source recipe (`--repo` overrides), `from` = recipe's `# Last sync with main at <tag>` comment if present, else that fork's active/commented pin, `to` = latest stable `bNNNN`/`vX.Y.Z` tag. Commits-only git clone cache per fork at `~/.cache/llamacpp-changelog/<owner>-<repo>.git` (`LLAMACPP_CHANGELOG_CACHE` overrides); PR bodies need `GITHUB_TOKEN`/`GH_TOKEN`. The **llamacpp-changelog** skill summarizes its output.
 
 ### `sample-data/context-bench/`
 
@@ -398,12 +398,12 @@ pixi run llama-benchy
 pixi r llama-benchy-strata
 pixi run context-bench sample-data/context-bench/config.toml -o results.toml
 pixi run gguf-meta-extract https://huggingface.co/unsloth/GLM-5.2-GGUF/tree/main/UD-IQ1_S -o glm.csv
-pixi r llama-cpp-changelog [from] [to]
+pixi r llamacpp-changelog [from] [to]
 pixi run openrouter-models z-ai/glm-5.3
 
 # Building packages
 pixi build
-pixi build --path pixi-recipes/llama-cpp-source
+pixi build --path pixi-recipes/llamacpp-source
 pixi build --path pixi-recipes/strata
 ```
 
@@ -414,7 +414,7 @@ The file-viewer plugin needs a Herdr key binding (e.g. `prefix+f` → `herdr plu
 - **Always run `pixi r lint` after changing files**, and fix what it reports. Linting rewrites files, so re-read from disk before editing further.
 - **After changing anything under `pixi-recipes/`, run `pixi install -e <env>`** for every environment using that recipe. A green lint does not mean the recipe builds.
 - **Never edit `pixi.lock`** — regenerate with `pixi lock` (or `pixi lock -e <env>`).
-- **Never change `fork:` in a llama-cpp recipe** without an explicit request, and never hardcode a commit SHA where `${{ fork }}` / `${{ version }}` belongs. Bump versions through the **update-llama-cpp** skill.
+- **Never change `fork:` in a llamacpp recipe** without an explicit request, and never hardcode a commit SHA where `${{ fork }}` / `${{ version }}` belongs. Bump versions through the **update-llamacpp** skill.
 - **`${PREFIX}` only exists inside build scripts** — never reference it elsewhere.
 - **Symlinks into `${PREFIX}/bin` must be relative** (`../opt/llama/...`) for prefix portability.
 - **Windows scripts run under the MSYS2 bash shipped by the environment** (`m2-bash`, `m2-coreutils`, `m2-grep`, `m2-sed` on win-64): a plain `bash` from PATH resolves to WSL and loses the pixi env. Don't use `jq`, `nc`, `pkill`/`pgrep`, or `ln -s`. Use `node -e` for JSON, `curl` for ports, `taskkill` behind an `$OSTYPE == msys*` branch, and `cp -r` or an NTFS junction (`cmd //c 'mklink /J <link> <target>'`) instead of symlinks. Add another `m2-*` package if needed.

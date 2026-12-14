@@ -37,7 +37,7 @@ at run time — no edit here. `maya.ini` is a choice of profile, not a pin.
 > benchmark request. Report the change and let the user prepare and restart Maya.
 
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
-> choosing, and not the fork the llama-cpp recipes pin.
+> choosing, and not the fork the llamacpp recipes pin.
 
 > ⚠ **A bump changes pins, not code.** Do not touch `build.sh`, `scripts/maya/run.py`,
 > `scripts/maya/common.py` or the lifecycle scripts unless the rebuild proves an interface

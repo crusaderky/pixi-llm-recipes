@@ -214,7 +214,7 @@ if [ -n "$DIR" ]; then
 fi
 
 mkdir -p ~/.cache/ccache
-mkdir -p ~/.cache/llama-cpp-changelog
+mkdir -p ~/.cache/llamacpp-changelog
 mkdir -p ~/.cache/pip
 mkdir -p ~/.cache/pre-commit
 mkdir -p ~/.cache/rattler
@@ -286,7 +286,7 @@ bwrap \
   --tmpfs /run \
   "${RESOLV_BIND[@]}" \
   --bind "$HOME/.cache/ccache"            "$HOME/.cache/ccache" \
-  --bind "$HOME/.cache/llama-cpp-changelog"    "$HOME/.cache/llama-cpp-changelog" \
+  --bind "$HOME/.cache/llamacpp-changelog"    "$HOME/.cache/llamacpp-changelog" \
   --bind "$HOME/.cache/pip"               "$HOME/.cache/pip" \
   --bind "$HOME/.cache/pre-commit"        "$HOME/.cache/pre-commit" \
   --bind "$HOME/.cache/rattler"           "$HOME/.cache/rattler" \

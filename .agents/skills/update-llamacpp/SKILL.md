@@ -1,13 +1,13 @@
 ---
-name: update-llama-cpp
-description: Update both llama-cpp conda recipes (source + binary) to the newest usable release of whatever fork each one pins. The source recipe follows the newest git tag; the binary recipe the newest tag that publishes release assets. Use when asked to bump llama-cpp to a newer version.
+name: update-llamacpp
+description: Update both llamacpp conda recipes (source + binary) to the newest usable release of whatever fork each one pins. The source recipe follows the newest git tag; the binary recipe the newest tag that publishes release assets. Use when asked to bump llamacpp to a newer version.
 compatibility: Uses only remote tag and release metadata; no local llama.cpp checkout, `gh` CLI, or token is needed.
 allowed-tools: Bash Read Edit
 ---
 
 ## Context
 
-`pixi-recipes/llama-cpp-source/recipe.yaml` and `pixi-recipes/llama-cpp-binary/recipe.yaml`
+`pixi-recipes/llamacpp-source/recipe.yaml` and `pixi-recipes/llamacpp-binary/recipe.yaml`
 each carry several `fork:` / `version:` pairs in their `context:` block, with exactly one
 uncommented; the commented ones are reference variants. The source `source:` block
 interpolates `${{ fork }}` / `${{ version }}`; the binary recipe also interpolates
@@ -37,7 +37,7 @@ and do not infer or describe the fork's patch contents as part of an update.
 > ⚠ **Use git tags, never branches.** `version:` must be an exact name returned under
 > `refs/tags/` by `git ls-remote --tags --refs`. A branch named `v0.4.7` is not a pin.
 
-> ⚠ **Binary pins need release assets, not just a tag.** `pixi-recipes/llama-cpp-binary`
+> ⚠ **Binary pins need release assets, not just a tag.** `pixi-recipes/llamacpp-binary`
 > downloads `ASSET_PREFIX-<version>-bin-*` archives from the tag's GitHub release; a tag
 > with no release is unusable there even though `git ls-remote` lists it. Keep the binary
 > pin at the newest tag that has those assets; the source recipe is not subject to this check.

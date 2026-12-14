@@ -40,7 +40,7 @@ pixi r llamacpp-stop
 
 This project builds [llama.cpp](https://github.com/ggml-org/llama.cpp) by default.
 [BeeLLaMA.cpp](https://github.com/Anbeeld/beellama.cpp) is available as a commented-out
-variant in the recipes (`pixi-recipes/llama-cpp-*/recipe.yaml`); swap the
+variant in the recipes (`pixi-recipes/llamacpp-*/recipe.yaml`); swap the
 active/commented `fork:` blocks to switch to it.
 
 There are multiple pixi environments to choose from:
@@ -70,7 +70,7 @@ the matching `amdrocm-core10.0-<gfx>` apt package. `LLAMA_ROCM_PATH=<prefix>` se
 different ROCm install, which must then also be present at runtime — unlike the
 self-contained CUDA/Vulkan builds.
 
-To start llama-cpp interactively (you will be asked on which environment you want to run):
+To start llamacpp interactively (you will be asked on which environment you want to run):
 
 ```bash
 pixi r llama-version       # llama-server --version
@@ -248,12 +248,12 @@ skill by name or invoke it explicitly with `/skill:<name>`.
 
 Skills under `.agents/skills/` are available only when pi starts in this repository:
 
-- `llama-cpp-changelog` — summarize llama.cpp changes between refs
+- `llamacpp-changelog` — summarize llama.cpp changes between refs
 - `test-git-auth` — verify sandboxed GitHub authentication and policy guards
 - `update-all` — refresh all pinned recipes and the lockfile
 - `update-herdr-file-viewer` — update [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
 - `update-herdr` — update [Herdr](https://herdr.dev/)
-- `update-llama-cpp` — update both llama.cpp recipes
+- `update-llamacpp` — update both llama.cpp recipes
 - `update-maya` — update the Maya recipe (version pin, the llama.cpp commit and requirements)
   and rebuild its engines
 - `update-opendesign` — update the OpenDesign recipe and rebuild the `design` environment

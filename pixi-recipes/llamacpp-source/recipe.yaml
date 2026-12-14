@@ -54,7 +54,7 @@ context:
   ccache_maxsize: ${{ env.get("CCACHE_MAXSIZE", default="20G") }}
 
 package:
-  name: llama-cpp
+  name: llamacpp
   version: ${{ version }}
 
 source:

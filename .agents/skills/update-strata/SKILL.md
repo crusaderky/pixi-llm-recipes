@@ -36,7 +36,7 @@ Hugging Face pins are **not** ours: `HF_REVISIONS` (`setup.py`) and `PINNED_REVI
 > request against a live server. Report the change and let the user prepare and restart Strata.
 
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
-> choosing, not the fork the llama-cpp recipes pin. The engine links that ggml and the runtime
+> choosing, not the fork the llamacpp recipes pin. The engine links that ggml and the runtime
 > tools (`iq_pack.py`, `pack_index.py`, the tokenizer builder) read GGUFs through that commit's
 > `gguf-py`.
 

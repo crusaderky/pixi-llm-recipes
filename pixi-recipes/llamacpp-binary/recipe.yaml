@@ -17,7 +17,7 @@ context:
   # rocm_version: "7.2"
 
 package:
-  name: llama-cpp
+  name: llamacpp
   version: 0
 
 build:

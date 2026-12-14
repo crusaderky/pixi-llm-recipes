@@ -47,44 +47,44 @@ m2-sed = "*"
 platforms = ["linux-64-glibc234", "linux-aarch64-glibc234"]
 
 [feature.llamacpp-source-cpu.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-source", flags = ["cpu"] }
+llamacpp = { path = "pixi-recipes/llamacpp-source", flags = ["cpu"] }
 
 [feature.llamacpp-source-cuda]
 platforms = ["linux-64-glibc234"] # FIXME Linux ARM fails to compile
 [feature.llamacpp-source-cuda.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-source", flags = ["cuda"] }
+llamacpp = { path = "pixi-recipes/llamacpp-source", flags = ["cuda"] }
 
 [feature.llamacpp-source-vulkan]
 platforms = ["linux-64-glibc234", "linux-aarch64-glibc234"]
 [feature.llamacpp-source-vulkan.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-source", flags = ["vulkan"] }
+llamacpp = { path = "pixi-recipes/llamacpp-source", flags = ["vulkan"] }
 
 [feature.llamacpp-source-rocm]
 platforms = ["linux-64-glibc234"] # ROCm/HIP is x86-64 only
 [feature.llamacpp-source-rocm.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-source", flags = ["rocm"] }
+llamacpp = { path = "pixi-recipes/llamacpp-source", flags = ["rocm"] }
 [feature.llamacpp-source-rocm.activation.env]
 # iGPU only
 GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1"
 
 [feature.llamacpp-binary-cpu.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-binary", flags = ["cpu"] }
+llamacpp = { path = "pixi-recipes/llamacpp-binary", flags = ["cpu"] }
 
 # beellama ships no ubuntu-vulkan-arm64 asset, so gate to linux-64 + win-64.
 [feature.llamacpp-binary-vulkan]
 platforms = ["linux-64-glibc234", "win-64"]
 [feature.llamacpp-binary-vulkan.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-binary", flags = ["vulkan"] }
+llamacpp = { path = "pixi-recipes/llamacpp-binary", flags = ["vulkan"] }
 
 [feature.llamacpp-binary-cuda]
 platforms = ["linux-64-glibc234"]
 [feature.llamacpp-binary-cuda.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-binary", flags = ["cuda"] }
+llamacpp = { path = "pixi-recipes/llamacpp-binary", flags = ["cuda"] }
 
 [feature.llamacpp-binary-rocm]
 platforms = ["linux-64-glibc234"]
 [feature.llamacpp-binary-rocm.dependencies]
-llama-cpp = { path = "pixi-recipes/llama-cpp-binary", flags = ["rocm"] }
+llamacpp = { path = "pixi-recipes/llamacpp-binary", flags = ["rocm"] }
 [feature.llamacpp-binary-rocm.activation.env]
 # iGPU only
 GGML_CUDA_ENABLE_UNIFIED_MEMORY = "1"
@@ -259,7 +259,7 @@ hf = "hf"
 context-bench = "python sample-data/context-bench/run_benchmark.py"
 aggregate-context-bench = "python sample-data/context-bench/aggregate_benchmark_results.py"
 perplexity-report = "python scripts/perplexity-report.py"
-llama-cpp-changelog = "python scripts/llama-cpp-changelog.py"
+llamacpp-changelog = "python scripts/llamacpp-changelog.py"
 gguf-meta-extract = "python scripts/gguf-meta-extract.py"
 [feature.pytools.tasks.openrouter-models]
 args = [

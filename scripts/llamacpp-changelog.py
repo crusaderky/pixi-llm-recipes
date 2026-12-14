@@ -2,7 +2,7 @@
 """Dump a deterministic llama.cpp changelog between two git refs.
 
 Works against any fork; `--repo owner/name` overrides the default, which is the
-active (uncommented) `fork:` in pixi-recipes/llama-cpp-source/recipe.yaml. Both
+active (uncommented) `fork:` in pixi-recipes/llamacpp-source/recipe.yaml. Both
 upstream `bNNNN` and beellama `vX.Y.Z` tags are handled; `preview-vX.Y.Z` and
 other pre-releases are ignored.
 
@@ -13,15 +13,15 @@ is the latest stable release tag of the selected repo.
 GitHub access needs no `gh` CLI: urllib with an optional GITHUB_TOKEN/GH_TOKEN
 for the REST + GraphQL calls. Without a token the script falls back to a
 commits-only git clone (`--filter=tree:0`) cached under
-`~/.cache/llama-cpp-changelog/<owner>-<repo>.git`; tags, commit subjects and
+`~/.cache/llamacpp-changelog/<owner>-<repo>.git`; tags, commit subjects and
 dates come from git (no rate limit) and the PR section is skipped, since it
 requires GraphQL.
 
 Usage:
-    scripts/llama-cpp-changelog.py [FROM] [TO]
-    scripts/llama-cpp-changelog.py --from b9688 --to b9789
-    scripts/llama-cpp-changelog.py b9789            # from default, to = b9789
-    scripts/llama-cpp-changelog.py                 # both defaults
+    scripts/llamacpp-changelog.py [FROM] [TO]
+    scripts/llamacpp-changelog.py --from b9688 --to b9789
+    scripts/llamacpp-changelog.py b9789            # from default, to = b9789
+    scripts/llamacpp-changelog.py                 # both defaults
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ REPO_URL = f"https://github.com/{REPO}"
 RECIPE = (
     Path(__file__).resolve().parent.parent
     / "pixi-recipes"
-    / "llama-cpp-source"
+    / "llamacpp-source"
     / "recipe.yaml"
 )
 
@@ -64,11 +64,11 @@ def _git_cache() -> Path:
     """Per-fork cache for the commits-only git clone (no-auth fallback), keyed on
     `owner-repo`: every llama.cpp fork is named `llama.cpp`, so keying on the
     name alone would make distinct forks collide on one clone."""
-    override = os.environ.get("LLAMA_CPP_CHANGELOG_CACHE")
+    override = os.environ.get("LLAMACPP_CHANGELOG_CACHE")
     if override:
         return Path(override)
     owner, repo_name = REPO.split("/", 1)
-    return Path.home() / ".cache" / "llama-cpp-changelog" / f"{owner}-{repo_name}.git"
+    return Path.home() / ".cache" / "llamacpp-changelog" / f"{owner}-{repo_name}.git"
 
 
 def _adopt_legacy_cache(cache: Path) -> None:
