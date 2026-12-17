@@ -1034,6 +1034,62 @@ MODEL_KV: dict[str, ModelKV] = {
             ),
         ),
     ),
+    # Mistral 5 NemoChonk Preview, `nemochonk` arch
+    # (AtomicChat/NemoChonk-Nano-95B-A7B-Preview-GGUF): `block_count` 40 with
+    # `attention.head_count_kv` 1 on eight full-attention blocks (3, 7, 12, 17,
+    # 22, 27, 32, 36) and 0 on the other 32, which are GDP (Gated Delta
+    # Product) recurrent blocks. `attention.key_length` / `value_length` 256,
+    # `attention.head_count` 16. No SWA, MLA or MTP block.
+    #
+    # The lightning indexer is a K-only side cache in `llama_memory_hybrid_idx`
+    # on those eight attention layers, one row per token, one head of
+    # `attention.indexer.key_length` 128 kept in the run's K type (the cache
+    # fakes MLA so `has_v = !is_mla()` is false).
+    #
+    # Each GDP block holds a per-sequence f32 recurrent state (llama-hparams.cpp,
+    # `ssm_householder_count` 3): q = ssm.group_count (24) * ssm.state_size (128)
+    # = 3072; n_embd_r = (conv_kernel 4 - 1) * (q + 3 * (q + ssm.inner_size
+    # 1536)) = 50688; n_embd_s = state_size^2 * group_count = 393216.
+    "NemoChonk-Nano-95B-A7B-Preview": ModelKV(
+        full_attn_layers=8,
+        full_attn_kv_heads=1,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=256,
+        value_dim=256,
+        compressed=(
+            CompressedKV("idx (indexer)", 8, 1, 128, 0, ratio=1, per_seq=False),
+            CompressedKV(
+                "recurrent state", 32, 1, 50688, 393216, fixed_rows=1, elem_bpw=32.0
+            ),
+        ),
+    ),
+    # Same GDP + sparse-MQA architecture, Flash 422B-A24B shape, as converted
+    # by mrfakename/NemoChonk-Flash-422B-A24B-Preview-GGUF (its GGUFs carry
+    # `general.architecture = mistral5`, while the Nano one spells it
+    # `nemochonk`). `block_count` 52: 12 full-attention blocks (3, 7, 11, 15,
+    # 19, 23, 27, 32, 36, 40, 44, 48) with 1 kv-head and 256/256 head dims, and
+    # 40 GDP recurrent blocks. The 12 attention layers each own an indexer
+    # (`attention.indexer.types` is true there), again K-only at 128 dims.
+    #
+    # GDP state: q = 40 * 128 = 5120; n_embd_r = 3 * (5120 + 3 * (5120 + 2560))
+    # = 84480; n_embd_s = 128^2 * 40 = 655360 f32 elems per layer per sequence.
+    "NemoChonk-Flash-422B-A24B-Preview": ModelKV(
+        full_attn_layers=12,
+        full_attn_kv_heads=1,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=256,
+        value_dim=256,
+        compressed=(
+            CompressedKV("idx (indexer)", 12, 1, 128, 0, ratio=1, per_seq=False),
+            CompressedKV(
+                "recurrent state", 40, 1, 84480, 655360, fixed_rows=1, elem_bpw=32.0
+            ),
+        ),
+    ),
     # `k2-horizon`: three plain GQA stacks -- no SWA, no MLA, no MTP, no
     # recurrent blocks -- so `block_count` is the cache layer count. MoVA
     # ("mixture of value attention") changes **nothing** for the cache: on the

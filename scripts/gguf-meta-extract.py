@@ -743,6 +743,11 @@ _ARCH_MTP_NO_CACHE = {
     # `mtp_on_hybrid_qwen`, and its hybrid filters are `il < n_layer() && ...`,
     # so the block is in neither the attention cache nor the recurrent state.
     "sensenova_loop",
+    # NemoChonk's hybrid filters (`filter_attn` / `filter_idx` / `filter_recr`,
+    # PR #35025) all require `il < n_layer()`, and an MTP draft context holds
+    # the MTP block alone. Flash's `mistral5` GGUF shares the same layout.
+    "nemochonk",
+    "mistral5",
 }
 
 
@@ -800,6 +805,13 @@ def _shortconv_state_group(md, arch, head_kv, n_embd, key_length, layers):
     )
 
 
+# `nemochonk.cpp` hardcodes `ssm_householder_count = 3` (a GDP layer update
+# count); `mistral5` carries it in the GGUF as `gdp.householder_count`. When set,
+# llama-hparams.cpp replaces the Mamba state formula with the Gated Delta Product
+# one, so the plain default would halve the recurrent state.
+_ARCH_SSM_HOUSEHOLDER = {"nemochonk": 3}
+
+
 def _recurrent_state_group(md, arch, n_head, n_embd, layers):
     """The recurrent blocks' state buffer, as a context-independent CompressedKV.
 
@@ -807,8 +819,9 @@ def _recurrent_state_group(md, arch, n_head, n_embd, layers):
     f32 tensors: a rolling/conv state of `n_embd_r()` and a recurrent state of
     `n_embd_s()` (llama-hparams.cpp). Neither scales with the context --
     `CompressedKV`'s `ratio == 0` shape. Both widths mirror llama.cpp's branch
-    order: RWKV, then LFM2's short conv, then Kimi's KDA, then the Mamba default.
-    Returns None when the model carries none of those hparams.
+    order: RWKV, then LFM2's short conv, then Kimi's KDA, then GDP's householder
+    state, then the Mamba default. Returns None when the model carries none of
+    those hparams.
     """
     if not layers:
         return None
@@ -819,6 +832,11 @@ def _recurrent_state_group(md, arch, n_head, n_embd, layers):
     wkv_head_size = g("wkv.head_size")
     l_cache = g("shortconv.l_cache")
     kda_head_dim = g("kda.head_dim")
+    householder = (
+        g("gdp.householder_count")
+        or g("ssm.householder_count")
+        or _ARCH_SSM_HOUSEHOLDER.get(arch, 0)
+    )
     d_conv, d_inner = g("ssm.conv_kernel"), g("ssm.inner_size")
     d_state, n_group = g("ssm.state_size"), g("ssm.group_count")
 
@@ -831,6 +849,10 @@ def _recurrent_state_group(md, arch, n_head, n_embd, layers):
         kda_inner = (n_head or 0) * kda_head_dim
         n_embd_r = 3 * ((d_conv - 1) if d_conv else 3) * kda_inner
         n_embd_s = kda_head_dim * kda_head_dim * (n_head or 0)
+    elif householder and d_conv:
+        q = n_group * d_state
+        n_embd_r = (d_conv - 1) * (q + householder * (q + d_inner))
+        n_embd_s = d_state * d_state * n_group
     else:
         n_embd_r = (d_conv - 1) * (d_inner + 2 * n_group * d_state) if d_conv else 0
         n_embd_s = d_state * d_inner
@@ -927,6 +949,12 @@ _ARCH_INDEXER_SIDE_CACHE = {
     "deepseek32",
     "glm-dsa",
     "qwen4exp",
+    # Mistral 5 NemoChonk (Nano, and Flash's `mistral5` GGUF): the eight /
+    # twelve GDP-hybrid attention layers carry a lightning indexer whose keys
+    # live in `llama_memory_hybrid_idx`'s side cache, one row per token, one
+    # kv-head of `indexer.key_length` (128) dims.
+    "nemochonk",
+    "mistral5",
     # Hy4-preview. Two spellings, two different allocations: the GGUFs of
     # AngelSlim/Hy4-preview-GGUF carry `general.architecture = hyv4` (their own
     # patched llama.cpp, the only build that loads them), while upstream's loader
@@ -938,6 +966,12 @@ _ARCH_INDEXER_SIDE_CACHE = {
     # `indexer_head_size * indexer_kpool_row`.
     "hy_v4_flash",
 }
+
+# Non-MLA architectures whose indexer side cache is still K-only: their cache
+# constructor (`llama_memory_hybrid_idx`) stamps the doctored hparams with
+# `n_embd_head_k_mla_impl` / `n_embd_head_v_mla_impl` = `indexer_head_size`, so
+# `has_v = !is_mla()` is false and no V tensor is allocated.
+_ARCH_INDEXER_K_ONLY = {"nemochonk", "mistral5"}
 
 # `llama_hparams::indexer_kpool_row` -- how many head-size slots one cached
 # k-pool row holds. A k-pool indexer caches the raw per-token key *and* the side
@@ -1382,14 +1416,15 @@ def _compressed_groups(
             "idx (k-pool)"
             if arch == "hy_v4_flash"
             else "idx (indexer)"
-            if arch == "qwen4exp"
+            if arch in ("qwen4exp", "nemochonk", "mistral5")
             else "lid (indexer)",
             n_idx,
             1,  # the doctored hparams fill n_head_kv_arr with 1
             indexer_dim * row_slots,
             # `has_v = !is_mla()` on the doctored hparams: zero for the MLA
-            # architectures, `attention.value_length x 1` for qwen4exp.
-            value_length,
+            # architectures, for the K-only non-MLA hybrids above, and
+            # `attention.value_length x 1` for qwen4exp.
+            0 if arch in _ARCH_INDEXER_K_ONLY else value_length,
             ratio=1,
             per_seq=False,  # follows the main cache's kv_unified
         ),

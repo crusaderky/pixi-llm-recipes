@@ -177,10 +177,11 @@ def quant_info(ttype):
 
 
 # GGUF aligns every tensor's offset up to ``{general.alignment}`` (32 by default)
-# and counts offsets from the start of the data section. The gap between two
-# consecutive offsets is the earlier tensor's payload plus at most
-# ``alignment - 1`` bytes of padding; the gap past the last tensor is its payload
-# plus the header-to-data padding.
+# and counts offsets from the start of the data section, which begins at the
+# first alignment boundary after the header. The gap between two consecutive
+# offsets is the earlier tensor's payload plus at most ``alignment - 1`` bytes
+# of padding; the gap past the last tensor is its payload plus any trailing
+# padding, once the header-to-data padding is excluded.
 ALIGN_DEFAULT = 32
 
 
@@ -462,6 +463,7 @@ class GgufHeader:
         keeps `renumbered_types` from claiming a collision it never saw.
         """
         align = self.alignment
+        data_start = (self.header_len + align - 1) // align * align
         out = []
         for i, (name, dims, ttype, offset) in enumerate(self.tensors):
             table = tensor_nbytes(dims, ttype)
@@ -470,7 +472,7 @@ class GgufHeader:
                 if i + 1 < len(self.tensors):
                     gap = self.tensors[i + 1][3] - offset
                 elif self.file_size is not None:
-                    gap = self.file_size - self.header_len - offset
+                    gap = self.file_size - data_start - offset
                 if gap is not None and gap < 0:
                     gap = None  # truncated file, or a table not in file order
             if gap is None:
