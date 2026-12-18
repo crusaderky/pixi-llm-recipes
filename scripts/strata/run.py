@@ -573,16 +573,16 @@ def fetch_dflash2(
     engine = engine_dir / setup.EXE
     try:
         if qwen4:
-            # Qwen4's engine is the .strata tier's own (`strata-q4-lite`) or the GGUF
-            # build's (`strata`), never the generic `engine/strata` above: which pack the
-            # drafter needs depends on it.
+            # Qwen4's engine is the shape component's `strata` program, not the generic
+            # `engine/strata` above: which pack the drafter needs depends on it. Since
+            # 0.2.34 every Qwen4 build runs on the main engine (`is_qwen4_strata_tier`
+            # was removed).
             backend = str(cfg.get("backend") or "cuda")
-            tier = drafting.is_qwen4_strata_tier(model_name, cfg=cfg, backend=backend)
             q4_engine = drafting.installed_qwen4_engine_exe(model_name, backend)
             path = drafting_fetch.ensure_qwen4(
-                data, engine=q4_engine or engine, strata_tier=tier, progress=report
+                data, engine=q4_engine or engine, progress=report
             )
-            vram = drafting.qwen4_vram_gb(data, q4_engine or engine, strata_tier=tier)
+            vram = drafting.qwen4_vram_gb(data, q4_engine or engine)
         else:
             path = drafting_fetch.ensure(data, progress=report)
             if drafting.engine_reads_selector_q4(engine):
@@ -727,6 +727,15 @@ def main() -> int:
     # insist on finding it.
     mtp = flag_value(pairs, "--mtp")
     want_mtp = None if not ling else (mtp or "").lower() != "off"
+    # 0.2.34: Qwen4's setup path reads the Qwen4 MTP choice from `--mtp`, not
+    # `--drafter`; pass it explicitly so `drafter = mtp` really builds and keeps
+    # the Qwen4 MTP runtime (`qwen4_mtp`), not only pins the drafting key.
+    if (
+        family in qwen4_table(setup)
+        and (drafter or "").lower() == "mtp"
+        and mtp is None
+    ):
+        pairs = [*pairs, ("--mtp", "on")]
 
     signature = prepare_signature(pairs)
     if own and has_flag(pairs, "--vram-reserve-mib"):

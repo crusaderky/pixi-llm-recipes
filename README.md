@@ -156,9 +156,9 @@ the router started with `pixi r llamacpp-start`.
 | Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
 | Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
 | llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | 🔴     |
-| Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 20.2 GiB<sup>3</sup> | 1,700 tok/s         | 61 tok/s           | ✅     |
+| Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 19.5 GiB<sup>3</sup> | 1,690 tok/s         | 60 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
-| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 19.9 GiB<sup>3</sup> | 4,465 tok/s         | 253 tok/s          | ✅     |
+| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 20.7 GiB<sup>3</sup> | 4,778 tok/s         | 271 tok/s          | ✅     |
 | llama.cpp             | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 20.5 GiB<sup>3</sup> | 1,125 tok/s         | 123 tok/s          | ✅     |
 | Maya                  | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8/q8     | 18.8 GiB<sup>3</sup> | 191 tok/s           | 84 tok/s           | 🔴     |
 | Strata                | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
