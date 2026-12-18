@@ -55,7 +55,9 @@ context:
 
 package:
   name: llamacpp
-  version: ${{ version }}
+  # Conda versions cannot contain '-'; keep the Git tag unchanged and normalize
+  # only the package version (pixi 0.87/rattler-build now rejects dashes here).
+  version: ${{ version | replace('-', '_') }}
 
 source:
   # `tag:`, not `rev:`: `rev:` expects a commit SHA, and handed a tag
