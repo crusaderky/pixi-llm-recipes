@@ -79,7 +79,7 @@ def main() -> int:
         "  refused here (one-shot commands, give them after `--`): "
         + ", ".join(sorted(COMMAND_FLAGS))
         + f", {GGUF_DIR_FLAG} (set by scripts/strata/run.py)\n"
-        "  this wrapper's own: " + ", ".join(sorted(WRAPPER_FLAGS))
+        "  this wrapper's own: " + ", ".join(sorted(WRAPPER_FLAGS | {"--backend"}))
     )
     print()
     print("this run would use:")

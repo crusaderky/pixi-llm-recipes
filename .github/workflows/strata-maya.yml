@@ -1,0 +1,185 @@
+name: strata-maya
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["*"]
+  workflow_dispatch:
+
+# Cancel previous runs of the same branch.
+concurrency:
+  group: strata-maya-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -l {0}
+
+jobs:
+  build:
+    name: ${{ matrix.recipe }}-${{ matrix.backend }}
+    runs-on: ${{ matrix.os }}
+    # Both Maya engines and the Strata engine/vision programs compile from source
+    # on every cache miss; no GPU or model files are needed.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - recipe: maya
+            backend: cuda
+            os: ubuntu-latest
+            timeout: 180
+          - recipe: maya
+            backend: rocm
+            os: ubuntu-26.04
+            timeout: 360
+          - recipe: strata
+            backend: cuda
+            os: ubuntu-latest
+            timeout: 180
+          - recipe: strata
+            backend: rocm
+            os: ubuntu-26.04
+            timeout: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # AMD publishes ROCm 10 for noble and ubuntu2604. These are system packages,
+      # not conda HIP dependencies; gfx1150 matches the development host.
+      - name: Install system ROCm 10
+        if: matrix.backend == 'rocm'
+        run: |
+          sudo mkdir -p --mode=0755 /etc/apt/keyrings
+          curl -fsSL https://stable.repo.amd.com/rocm/gpg/packages.gpg \
+            | gpg --dearmor | sudo tee /etc/apt/keyrings/amdrocm.gpg > /dev/null
+          printf '%s\n' \
+            'Types: deb' \
+            'URIs: https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/' \
+            'Suites: stable' \
+            'Components: main' \
+            'Architectures: amd64' \
+            'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
+            | sudo tee /etc/apt/sources.list.d/amdrocm.sources > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            amdrocm-runtime-dev10.0 amdrocm-blas-dev10.0 \
+            amdrocm-hipblas-common-dev10.0 amdrocm-ccl-dev10.0 \
+            amdrocm-core10.0-gfx1150
+          {
+            echo 'STRATA_ROCM_PATH=/opt/rocm/core-10.0'
+            echo 'MAYA_ROCM_PATH=/opt/rocm/core-10.0'
+            echo 'STRATA_HIP_ARCHITECTURES=gfx1150'
+            echo 'MAYA_HIP_ARCHITECTURES=gfx1150'
+          } >> "$GITHUB_ENV"
+
+      - uses: prefix-dev/setup-pixi@v0
+        with:
+          pixi-version: v0.87.0
+          environments: ${{ matrix.recipe }}-${{ matrix.backend }}
+          cache: true
+          locked: true
+
+      - name: Check the compiled ${{ matrix.recipe }} engines and their stamps
+        timeout-minutes: 10
+        run: |
+          pixi run -e "${{ matrix.recipe }}-${{ matrix.backend }}" bash -s <<'EOF'
+          set -euo pipefail
+          if [ "${{ matrix.backend }}" = rocm ]; then
+            if [ "${{ matrix.recipe }}" = maya ]; then
+              build="${CONDA_PREFIX}/opt/maya/build-hip"
+              app="${CONDA_PREFIX}/opt/maya"
+              expected=hip
+              app_expected=rocm
+              archs='["gfx1150"]'
+            else
+              build="${CONDA_PREFIX}/opt/strata/terminal/engine"
+              app="${CONDA_PREFIX}/opt/strata"
+              expected=hip
+              app_expected=rocm
+              archs='["gfx1150"]'
+              test -x "${build}/strata-device"
+            fi
+          else
+            if [ "${{ matrix.recipe }}" = maya ]; then
+              build="${CONDA_PREFIX}/opt/maya/build"
+              app="${CONDA_PREFIX}/opt/maya"
+              expected=cuda
+              app_expected=cuda
+              archs='[86]'
+            else
+              build="${CONDA_PREFIX}/opt/strata/terminal/engine"
+              app="${CONDA_PREFIX}/opt/strata"
+              expected=cuda
+              app_expected=cuda
+              archs='[86]'
+            fi
+          fi
+          if [ "${{ matrix.recipe }}" = maya ]; then
+            test -x "${build}/maya-hy4"
+            test -x "${build}/maya-qwen4moe"
+            test -f "${app}/third_party/llama.cpp/CMakeLists.txt"
+            stamp="${build}/MAYA-BUILD.json"
+          else
+            test -x "${build}/strata"
+            test -x "${build}/strata-vision"
+            test -f "${CONDA_PREFIX}/opt/strata/engine/CMakeLists.txt"
+            stamp="${build}/BUILD.json"
+          fi
+          test -f "${app}/BUILD.json"
+          STAMP="${stamp}" APP="${app}" EXPECTED="${expected}" APP_EXPECTED="${app_expected}" ARCHS="${archs}" RECIPE="${{ matrix.recipe }}" \
+            python - <<'PY'
+          import json, os, pathlib
+          stamp = json.loads(pathlib.Path(os.environ["STAMP"]).read_text())
+          app = json.loads((pathlib.Path(os.environ["APP"]) / "BUILD.json").read_text())
+          assert stamp["backend"] == os.environ["EXPECTED"], stamp
+          assert app["backend"] == os.environ["APP_EXPECTED"], app
+          assert stamp["archs"] == json.loads(os.environ["ARCHS"]), stamp["archs"]
+          if stamp["backend"] == "hip":
+              assert stamp["rocm" if "rocm" in stamp else "rocm_path"] == "/opt/rocm/core-10.0", stamp
+              if os.environ["RECIPE"] == "strata":
+                  assert stamp.get("vision") == "gpu", stamp
+                  assert stamp.get("vision_archs") == json.loads(os.environ["ARCHS"]), stamp
+          print(f"{app['version']}: {stamp['backend']} {stamp['archs']}, src {stamp['src'][:12]}")
+          PY
+          EOF
+
+      - name: Check the ${{ matrix.recipe }} engine's dynamic links
+        timeout-minutes: 5
+        run: |
+          pixi run -e "${{ matrix.recipe }}-${{ matrix.backend }}" bash -s <<'EOF'
+          set -euo pipefail
+          if [ "${{ matrix.recipe }}" = maya ]; then
+            if [ "${{ matrix.backend }}" = rocm ]; then build="${CONDA_PREFIX}/opt/maya/build-hip"; else build="${CONDA_PREFIX}/opt/maya/build"; fi
+            engines=(maya-hy4 maya-qwen4moe)
+          else
+            build="${CONDA_PREFIX}/opt/strata/terminal/engine"
+            engines=(strata strata-vision)
+            if [ "${{ matrix.backend }}" = rocm ]; then engines+=(strata-device strata-vision-hip); fi
+          fi
+          if [ "${{ matrix.backend }}" != rocm ]; then
+            export LD_LIBRARY_PATH="${CONDA_PREFIX}/lib:${CONDA_PREFIX}/lib64${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+          fi
+          for engine in "${engines[@]}"; do
+            test -x "${build}/${engine}"
+            if ! links=$(ldd "${build}/${engine}" 2>&1); then
+              echo "${engine}: ldd failed: ${links}" >&2
+              exit 1
+            fi
+            missing=$(printf '%s\n' "${links}" | grep 'not found' || true)
+            if [ -n "${missing}" ]; then
+              echo "${engine}: unresolved links: ${missing}" >&2
+              exit 1
+            fi
+            if [ "${{ matrix.backend }}" = rocm ]; then
+              wrong=$(printf '%s\n' "${links}" | grep -E 'lib(amdhip64|hipblas|rocblas|hipblaslt)\.so' | grep -v '/opt/rocm/core-10.0/' || true)
+              if [ -n "${wrong}" ]; then
+                echo "${engine}: HIP libraries resolve outside ROCm 10: ${wrong}" >&2
+                exit 1
+              fi
+            fi
+          done
+          EOF

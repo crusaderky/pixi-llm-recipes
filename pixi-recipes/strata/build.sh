@@ -30,13 +30,17 @@ if [ ! -d "${LLAMA_SRC}/ggml" ]; then
     exit 1
 fi
 export STRATA_SRC SETUP_DIR LLAMA_SRC
+export BACKEND="${BACKEND:-cuda}"
 export CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES:-86}"
+export HIP_ARCHITECTURES="${HIP_ARCHITECTURES:-gfx1150}"
+export ROCM_PATH="${ROCM_PATH:-/opt/rocm/core-10.0}"
 
 python - <<'PYEOF'
 import json
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, os.environ["SETUP_DIR"])
@@ -53,6 +57,219 @@ archs = [a.strip() for a in os.environ["CUDA_ARCHITECTURES"].replace(",", ";").s
 if not archs:
     sys.exit("CUDA_ARCHITECTURES is empty")
 cuda_archs = ";".join(archs)
+
+backend = os.environ["BACKEND"]
+if backend == "rocm":
+    # Upstream's HIP build path (setup.build_engine_hip/build_vision_hip), with
+    # the toolchain and architectures supplied by the recipe instead of detected
+    # from a GPU. The runtime environment still carries no compiler.
+    root = pathlib.Path(os.environ["ROCM_PATH"])
+    archs = [
+        a.strip()
+        for a in os.environ["HIP_ARCHITECTURES"].replace(",", ";").split(";")
+        if a.strip()
+    ]
+    if not archs:
+        sys.exit("HIP_ARCHITECTURES is empty")
+    if not (root / "bin" / "hipcc").is_file():
+        sys.exit(f"no hipcc in {root}/bin; set STRATA_ROCM_PATH to the system ROCm prefix")
+    missing = setup.rocm_dev_missing(root)
+    if missing:
+        sys.exit(f"system ROCm {root} lacks HIP development files: {', '.join(missing)}")
+    version = setup.rocm_version(root)
+    if version is not None and version < (7, 0):
+        sys.exit(f"system ROCm {version[0]}.{version[1]} is too old; Strata HIP needs 7 or newer")
+    hipblas_dirs = setup.rocm_hipblas_dirs(root)
+    if not hipblas_dirs:
+        sys.exit(f"no libhipblas.so in {root}; install the system ROCm BLAS development package")
+    clang = setup.rocm_clang(root)
+    if not clang.is_file():
+        sys.exit(f"no HIP clang++ under {root}; set STRATA_ROCM_PATH to a complete ROCm prefix")
+
+    bitcode = next(
+        (
+            p
+            for p in (
+                root / "lib" / "llvm" / "amdgcn" / "bitcode",
+                root / "amdgcn" / "bitcode",
+            )
+            if p.is_dir()
+        ),
+        root / "amdgcn" / "bitcode",
+    )
+    lib_dirs = list(
+        dict.fromkeys(
+            [str(root / "lib")]
+            + [str(p) for p in (root / "lib64",) if p.is_dir()]
+            + [str(p) for p in hipblas_dirs]
+        )
+    )
+    os.environ.update(
+        {
+            "HIP_PLATFORM": "amd",
+            "HIP_COMPILER": "clang",
+            "HIP_RUNTIME": "rocclr",
+            "ROCM_PATH": str(root),
+            "HIP_PATH": str(root),
+            "LD_LIBRARY_PATH": os.pathsep.join(
+                lib_dirs + ([os.environ["LD_LIBRARY_PATH"]] if os.environ.get("LD_LIBRARY_PATH") else [])
+            ),
+            "PATH": os.pathsep.join(
+                [str(root / "bin"), str(clang.parent), os.environ.get("PATH", "")]
+            ),
+        }
+    )
+    hip_flags = f"-isystem {root}/include --rocm-path={root}"
+    if bitcode.is_dir():
+        hip_flags += f" --rocm-device-lib-path={bitcode}"
+    # conda's libm.so is a linker script naming /lib64/libm.so.6. ROCm clang
+    # does not inherit the conda GCC driver's sysroot and -B search path, so
+    # provide both explicitly or the final HIP link cannot find libm/libstdc++.
+    if os.environ.get("CONDA_BUILD_SYSROOT"):
+        hip_flags = f"--sysroot={os.environ['CONDA_BUILD_SYSROOT']} {hip_flags}"
+        build_prefix = pathlib.Path(os.environ.get("BUILD_PREFIX", os.environ["PREFIX"]))
+        gcc_root = build_prefix / "lib" / "gcc"
+        gcc_dirs = sorted(
+            p for p in gcc_root.glob("x86_64-conda-linux-gnu/*") if (p / "libstdc++.so").is_file()
+        )
+        if gcc_dirs:
+            gcc = gcc_dirs[-1]
+            hip_flags += (
+                f" -B{gcc} -L{gcc} -L{pathlib.Path(os.environ['PREFIX']) / 'lib'}"
+                f" -isystem {gcc}/include/c++ -isystem {gcc}/include/c++/x86_64-conda-linux-gnu"
+                f" -isystem {gcc}/include/c++/backward"
+            )
+    rpath = ":".join(lib_dirs)
+    common = [
+        f"-DCMAKE_HIP_COMPILER={clang}",
+        f"-DCMAKE_HIP_COMPILER_ROCM_ROOT={root}",
+        "-DCMAKE_PREFIX_PATH=" + ";".join([str(root), *lib_dirs]),
+        f"-DCMAKE_HIP_FLAGS={hip_flags}",
+        f"-DCMAKE_INSTALL_RPATH={rpath}",
+        "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
+        *setup.host_compiler_defs(False),
+    ]
+    print(
+        f"  system ROCm {root}, HIP compiler {clang}, architectures {';'.join(archs)}",
+        flush=True,
+    )
+    setup.cmake_build(
+        setup.engine_src(),
+        setup.ROOT / "build-hip",
+        "strata",
+        [
+            "-DSTRATA_ENABLE_HIP=ON",
+            "-DSTRATA_ENABLE_CUDA=OFF",
+            "-DSTRATA_BUILD_TESTS=OFF",
+            "-DSTRATA_Q6K_EXPERTS=ON",
+            "-DCMAKE_HIP_ARCHITECTURES=" + ";".join(archs),
+            *common,
+        ],
+        None,
+        "",
+    )
+    # strata-device is the HIP ordinal probe used by setup and serve/server.py;
+    # it is a separate CMake target, not a dependency of strata.
+    subprocess.run(
+        [
+            shutil.which("cmake"),
+            "--build",
+            str(setup.ROOT / "build-hip"),
+            "--target",
+            "strata-device",
+            "-j",
+            str(max(2, (os.cpu_count() or 4) // 2)),
+        ],
+        check=True,
+    )
+
+    eng = setup.ROOT / "engine"
+    eng.mkdir(exist_ok=True)
+    shutil.copy2(setup.ROOT / "build-hip" / setup.EXE, eng / setup.EXE)
+    shutil.copy2(setup.ROOT / "build-hip" / "strata-device", eng / "strata-device")
+    kq = setup.ROOT / "build-hip" / setup.KQ_LIB
+    if kq.is_file():
+        shutil.copy2(kq, eng / setup.KQ_LIB)
+    else:
+        (eng / setup.KQ_LIB).unlink(missing_ok=True)
+
+    # HIP always carries the CPU picture reader as fallback. The GPU reader is
+    # optional upstream; a failed HIP vision build must not discard the engine.
+    setup.cmake_build(
+        setup.ROOT / "tools" / "vision",
+        setup.ROOT / "build-vision",
+        "strata-vision",
+        [
+            "-DSTRATA_VISION_CUDA=OFF",
+            "-DSTRATA_VISION_HIP=OFF",
+            "-DSTRATA_PORTABLE=OFF",
+            *setup.host_compiler_defs(False),
+        ],
+        None,
+        "",
+    )
+    shutil.copy2(setup.ROOT / "build-vision" / "bin" / setup.VEXE, eng / setup.VEXE)
+    vision_gpu = False
+    try:
+        setup.cmake_build(
+            setup.ROOT / "tools" / "vision",
+            setup.ROOT / "build-vision-hip",
+            "strata-vision",
+            [
+                "-DSTRATA_VISION_HIP=ON",
+                "-DSTRATA_VISION_HIP_ARCHS=" + ";".join(archs),
+                "-DSTRATA_PORTABLE=OFF",
+                *common,
+            ],
+            None,
+            "",
+        )
+        shutil.copy2(
+            setup.ROOT / "build-vision-hip" / "bin" / setup.HVEXE,
+            eng / setup.HVEXE,
+        )
+        vision_gpu = True
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 - CPU pictures remain usable
+        print(f"  HIP picture reader did not compile; using CPU fallback: {exc}", flush=True)
+
+    if vision_gpu:
+        # tools/vision forces INSTALL_RPATH=$ORIGIN, which hides the system HIP
+        # BLAS libraries after installation. Keep $ORIGIN for relocatability and
+        # add the same ROCm directories recorded in BUILD.json.
+        patchelf = shutil.which("patchelf")
+        if patchelf is None:
+            sys.exit("patchelf is required to make the HIP picture reader relocatable")
+        subprocess.run(
+            [
+                patchelf,
+                "--set-rpath",
+                ":".join(["$ORIGIN", *lib_dirs]),
+                str(eng / setup.HVEXE),
+            ],
+            check=True,
+        )
+
+    meta = {
+        "source": "local-hip",
+        "backend": "hip",
+        "version": setup.source_version(),
+        "archs": archs,
+        "vision": "gpu" if vision_gpu else "cpu",
+        "vision_src": setup.source_hash(setup.VISION_SOURCES),
+        "vision_cpu": setup.VEXE,
+        "lib_dirs": lib_dirs,
+        "rocm": str(root),
+        "isa_floor": "",
+        "src": setup.source_hash(setup.ENGINE_SOURCES),
+    }
+    if vision_gpu:
+        meta["vision_archs"] = archs
+        meta["vision_gpu"] = setup.HVEXE
+    (eng / "BUILD.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    print(f"  engine: {meta}", flush=True)
+    sys.exit(0)
+elif backend != "cuda":
+    sys.exit(f"unknown backend {backend!r}; expected cuda or rocm")
 
 nvcc, version = setup.find_nvcc()
 if nvcc is None:
@@ -130,6 +347,7 @@ else:
 
 meta = {
     "source": "local",
+    "backend": "cuda",
     "version": setup.source_version(),
     "archs": arch_nums,
     "vision": "gpu",
@@ -155,13 +373,37 @@ rm -rf "${APPDIR}"
 mkdir -p "${APPDIR}/terminal" "${APPDIR}/engine"
 cp -a "${SETUP_DIR}/." "${APPDIR}/terminal/"
 cp -a "${WORK}/strata/engine/." "${APPDIR}/engine/"
+python - "${APPDIR}" "${BACKEND}" "${ROCM_PATH}" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+app = pathlib.Path(sys.argv[1])
+engine_stamp = app / "terminal" / "engine" / "BUILD.json"
+meta = json.loads(engine_stamp.read_text(encoding="utf-8"))
+package = {
+    "version": meta["version"],
+    "backend": sys.argv[2],
+}
+if sys.argv[2] == "rocm":
+    package["rocm_path"] = sys.argv[3]
+(app / "BUILD.json").write_text(json.dumps(package, indent=1) + "\n", encoding="utf-8")
+PYEOF
 # Not hashed and not shipped.
 rm -rf "${APPDIR}/terminal/build" "${APPDIR}/terminal/build-vision" \
+    "${APPDIR}/terminal/build-hip" "${APPDIR}/terminal/build-vision-hip" \
     "${APPDIR}/terminal/tests" "${APPDIR}/terminal/bench" "${APPDIR}/terminal/ref" \
     "${APPDIR}/engine/tests" "${APPDIR}/engine/bench" "${APPDIR}/engine/spark" \
     "${APPDIR}/engine/metal" "${APPDIR}/engine/sycl"
 chmod +x "${APPDIR}/terminal/engine/strata" "${APPDIR}/terminal/engine/strata-vision"
+if [ "${BACKEND}" = rocm ]; then
+    chmod +x "${APPDIR}/terminal/engine/strata-device"
+    if [ -f "${APPDIR}/terminal/engine/strata-vision-hip" ]; then
+        chmod +x "${APPDIR}/terminal/engine/strata-vision-hip"
+    fi
+fi
 
-rm -rf "${SETUP_DIR}/build" "${SETUP_DIR}/build-vision"
+rm -rf "${SETUP_DIR}/build" "${SETUP_DIR}/build-vision" \
+    "${SETUP_DIR}/build-hip" "${SETUP_DIR}/build-vision-hip"
 
 echo "strata installed to ${APPDIR}"

@@ -1,7 +1,7 @@
 context:
   # Main branch (upstream llama.cpp)
   # fork: ggml-org/llama.cpp
-  # version: b13455
+  # version: b13563
 
   # beellama.cpp — KVarN / KV-cache-precision fork of llama.cpp
   # https://github.com/Anbeeld/beellama.cpp
@@ -23,7 +23,7 @@ context:
   # + Support for Hy4-flash Maya-* GGUFs
   # + Support for Majorana-1 (from SyzygyResearch/llama.cpp-mach)
   fork: crusaderky/llama.cpp
-  version: crusaderky-b13209
+  version: crusaderky-b13563
 
   # The backend is selected via the `backend` matrix in variants.yaml and
   # exposed to consumers as a build `flag` (see pixi.toml).

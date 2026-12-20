@@ -26,8 +26,9 @@ setup.py assumes a plain ``./setup.sh`` checkout. What this replaces:
 Sampling is not this wrapper's: ``serve/server.py`` applies the model card's own
 ``MODEL_CARD_SAMPLING``, so a sampling key in strata.ini does nothing.
 
-The expert pack, the MTP draft layer and the run config stay setup.py's. Data lives under
-``~/.cache/strata-data``, shared by every Strata env; run configs stay under
+The expert pack, the MTP draft layer and the run config stay setup.py's. CUDA data lives
+under ``~/.cache/strata-data``; HIP uses ``~/.cache/strata-data-hip`` so derived packs and
+preparation records cannot collide. Run configs stay under
 ``$CONDA_PREFIX/opt/strata/terminal``. Strata's other per-user folders are redirected under
 the prefix (``XDG_CONFIG_HOME``, ``XDG_DATA_HOME``, ``XDG_STATE_HOME``).
 
@@ -62,12 +63,14 @@ from common import (
     WRAPPER_FLAGS,
     app_dir,
     config_flag,
+    configure_backend,
     family_table,
     flag_name,
     flag_value,
     has_flag,
     ini_path,
     load_setup,
+    normalize_backend,
     parse_args,
     pin_context,
     pin_drafting,
@@ -141,23 +144,82 @@ def replace_pip(setup: ModuleType) -> None:
     setup.pip_install = pip_install
 
 
-def replace_build_tools(setup: ModuleType) -> None:
-    """setup.py's CUDA-toolkit step, replaced: this integration never compiles at runtime.
+def replace_build_tools(setup: ModuleType, root: Path, selected: str) -> None:
+    """Replace every runtime compile path with a check of the recipe's engine.
 
-    ``build_engine`` reaches it the moment the installed engine does not match the sources
-    setup.py hashes, and its own answer is a sudo toolkit install behind a password prompt.
-    The start path catches the SystemExit and starts the installed engine.
+    CUDA reaches ``install_build_tools``. HIP reaches ``build_engine_hip`` directly;
+    replacing only the former would let upstream download a ROCm SDK or compile again.
     """
+    environment = "strata-rocm" if selected == "hip" else "strata-cuda"
 
     def install_build_tools(gpu, yes):
         setup.fail(
             "the installed engine does not match its sources, and compiling it here needs "
-            "the CUDA Toolkit this env does not carry",
-            "rebuild the recipe (`pixi install -e strata`): the sources the recipe installs "
-            "and the ones setup.py's ENGINE_SOURCES hashes have drifted apart",
+            f"the {selected.upper()} toolchain this env does not carry",
+            f"rebuild the recipe (`pixi install -e {environment}`): the sources the recipe "
+            "installs and the ones setup.py's ENGINE_SOURCES hashes have drifted apart",
         )
 
     setup.install_build_tools = install_build_tools
+    if selected != "hip":
+        return
+
+    eng = root / "terminal" / "engine"
+    if not eng.is_dir():
+        eng = root / "engine"
+
+    def build_engine_hip(gpu, llama, vision="none"):
+        """Verify the packaged HIP engine and its optional CPU/GPU picture readers."""
+        try:
+            meta = json.loads((eng / "BUILD.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        problems = []
+        if meta.get("backend") != "hip":
+            problems.append("BUILD.json is not a HIP engine")
+        if meta.get("src") != setup.source_hash(setup.ENGINE_SOURCES):
+            problems.append("the engine source hash does not match this app tree")
+        if not (eng / setup.EXE).is_file():
+            problems.append(f"{setup.EXE} is missing")
+        wanted = setup.arch_names(gpu.get("archs") or [gpu.get("arch") or ""])
+        built = setup.arch_names(meta.get("archs"))
+        if not set(wanted) <= set(built):
+            problems.append(
+                f"the engine has {', '.join(built) or 'no architectures'}; this profile needs "
+                f"{', '.join(wanted) or 'unknown'}"
+            )
+        floor = setup.cpu_floor(setup.cpu_info()[1])
+        if (meta.get("isa_floor") or "") != floor:
+            problems.append(
+                f"this is the normal AVX2 engine, but this CPU needs ISA floor {floor!r}"
+            )
+        if vision != "none":
+            if not (eng / setup.VEXE).is_file() or meta.get(
+                "vision_src"
+            ) != setup.source_hash(setup.VISION_SOURCES):
+                problems.append("the CPU picture reader is missing or stale")
+            if vision == "gpu":
+                if not (eng / setup.HVEXE).is_file():
+                    # Upstream deliberately keeps the CPU reader as the HIP fallback.
+                    setup.warn(
+                        "the HIP picture reader is not packaged; pictures use the CPU reader"
+                    )
+                elif not set(wanted) <= set(setup.arch_names(meta.get("vision_archs"))):
+                    problems.append("the HIP picture reader architectures do not match")
+        if problems:
+            setup.fail(
+                "the packaged HIP engine cannot serve this preparation: "
+                + "; ".join(problems),
+                f"rebuild with `pixi install -e {environment}`"
+                + (
+                    " and STRATA_HIP_ARCHITECTURES containing " + ", ".join(wanted)
+                    if wanted
+                    else ""
+                ),
+            )
+        return eng
+
+    setup.build_engine_hip = build_engine_hip
 
 
 def own_path_table(setup: ModuleType) -> dict:
@@ -459,7 +521,9 @@ def missing_native_files(
     ]
 
 
-def missing_shape_engine(setup: ModuleType, family: str, model: str = "") -> str | None:
+def missing_shape_engine(
+    setup: ModuleType, family: str, model: str = "", selected: str = "cuda"
+) -> str | None:
     """Why this family's own engine component has to be fetched again.
 
     setup.py fetches a shape engine only on its prepare path. The component folder follows
@@ -477,11 +541,14 @@ def missing_shape_engine(setup: ModuleType, family: str, model: str = "") -> str
     if not shape:
         return None
     components = engine_component.components_dir()
-    return (
-        None
-        if shape_engine.installed(shape, components)
-        else f"{shape}'s engine is not in {components}"
-    )
+    try:
+        shape_engine.find(shape, components, backend=selected)
+    except (
+        shape_engine.ShapeEngineMissing,
+        engine_component.EngineIntegrityError,
+    ) as exc:
+        return str(exc)
+    return None
 
 
 def dir_bytes(path: Path) -> int:
@@ -646,7 +713,9 @@ def main() -> int:
     pairs = strata_args(cli)
     no_start = has_flag(pairs, "--no-start")
     keep_mtp = has_flag(pairs, "--keep-mtp-inputs")
-    pairs = without(pairs, WRAPPER_FLAGS)
+    requested_backend = flag_value(pairs, "--backend")
+    if has_flag(pairs, "--backend") and requested_backend is None:
+        sys.exit("--backend needs cuda or rocm/hip")
 
     root = app_dir()
     prefix = os.environ.get("CONDA_PREFIX")
@@ -657,9 +726,24 @@ def main() -> int:
         )
     prefix = Path(prefix)
     redirect_writes(prefix)
+    selected = configure_backend(root)
+    if (
+        requested_backend is not None
+        and normalize_backend(requested_backend) != selected
+    ):
+        sys.exit(
+            f"--backend={requested_backend} does not match this environment's "
+            f"{selected} backend; use the matching strata-cuda/strata-rocm task"
+        )
+    pairs = without(pairs, WRAPPER_FLAGS | {"--backend"})
+    if has_flag(pairs, "--build"):
+        sys.exit(
+            "--build is not supported by the packaged runtime: rebuild the matching "
+            "strata-cuda/strata-rocm recipe instead"
+        )
     setup = load_setup(root)
     replace_pip(setup)
-    replace_build_tools(setup)
+    replace_build_tools(setup, root, selected)
 
     family = flag_value(pairs, "--family")
     model = flag_value(pairs, "--model")
@@ -673,12 +757,14 @@ def main() -> int:
     model = resolve_model(setup, family, model)
 
     # Data is a user cache, not env state, so a new prefix keeps its packs; an explicit
-    # --data-dir still wins.  Passed on both paths: setup.py's own default is `Strata-data`
-    # next to the app folder, and data_folder() moves model files between it and the
-    # remembered one.
-    data = Path(
-        flag_value(pairs, "--data-dir") or Path.home() / ".cache" / "strata-data"
+    # --data-dir still wins. HIP has separate derived state so CUDA and HIP cannot
+    # overwrite each other's packs or preparation records.
+    default_data = (
+        Path.home()
+        / ".cache"
+        / ("strata-data" if selected == "cuda" else "strata-data-hip")
     )
+    data = Path(flag_value(pairs, "--data-dir") or default_data)
     data_dir = ["--data-dir", str(data)]
     fam = family_table(setup)[family]
     own = family in own_path_table(setup)
@@ -716,6 +802,14 @@ def main() -> int:
     kv = flag_value(pairs, "--kv")
     if inkling and kv:
         pairs = without(pairs, {"--kv"})
+        if selected == "hip" and kv.lower() in ("k8v4", "k8v8"):
+            # Upstream selects fp8 on HIP. Do not put the CUDA profile's value back
+            # into the run config after setup has made that backend-specific choice.
+            setup.warn(
+                f"Inkling's --kv {kv} is not supported on HIP; keeping upstream's fp8 choice "
+                "(the CUDA profile is unchanged)"
+            )
+            kv = None
     elif (hy4 or ling) and kv:
         pairs = without(pairs, {"--kv"})
         kv = None
@@ -738,6 +832,10 @@ def main() -> int:
         pairs = [*pairs, ("--mtp", "on")]
 
     signature = prepare_signature(pairs)
+    if selected == "hip":
+        # The prepared record is shared by the CUDA and HIP environments. Keep old
+        # CUDA records valid, but make a HIP record distinct from them.
+        signature = sorted([*signature, ["--backend", "hip"]])
     if own and has_flag(pairs, "--vram-reserve-mib"):
         # for an own-path family the reserve belongs to the preparation: install_own_path
         # translates it once into `--expert-vram`
@@ -768,11 +866,16 @@ def main() -> int:
             # symlinks dangling
             reason = f"its model files are gone: {', '.join(lost)}"
         else:
-            reason = missing_shape_engine(setup, family, model)
+            reason = missing_shape_engine(setup, family, model, selected)
 
     if reason:
         print(f"  preparing the model: {reason}", flush=True)
-        argv = [*data_dir, *render(without(pairs, {"--no-start"})), "--no-start"]
+        argv = [
+            *data_dir,
+            f"--backend={selected}",
+            *render(without(pairs, {"--no-start"})),
+            "--no-start",
+        ]
         if not native:
             # a native family's .strata files are downloaded by setup.py itself
             argv += ["--gguf-dir", str(gguf_dir(setup, family, model, vision))]
@@ -832,7 +935,7 @@ def main() -> int:
     # Let the server replace this process: the pid start.sh records is then the server's
     # own, and SIGTERM lands in the code that answers the engine with QUIT.
     os.environ["STRATA_EXECV"] = "1"
-    code = run_setup(setup, [*data_dir, *render(start)])
+    code = run_setup(setup, [*data_dir, f"--backend={selected}", *render(start)])
     setup.installed_configs = installed_configs
     return code
 
