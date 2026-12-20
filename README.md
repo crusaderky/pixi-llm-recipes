@@ -295,7 +295,8 @@ Update `pixi-recipes/pi-extension/recipe.yaml` instead.
 
 By default pi runs inside a bubblewrap container: read-only root filesystem and no access
 to `/home` beyond the workspace directory you point it at. This is the recommended way to
-run it (Linux only).
+run it (Linux only). Available CUDA and ROCm GPUs are accessible from inside the
+Linux sandbox.
 
 ```bash
 pixi r install                        # One-off (also sets up limited GitHub access)

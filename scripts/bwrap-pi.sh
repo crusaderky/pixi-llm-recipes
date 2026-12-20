@@ -167,6 +167,14 @@ if [ -e /dev/nvidiactl ]; then
   [ -d /proc/driver/nvidia ] && CUDA_BINDS+=(--ro-bind /proc/driver/nvidia /proc/driver/nvidia)
 fi
 
+# AMD ROCm needs the same treatment: --dev /dev hides /dev/dri and /dev/kfd.
+# Bind only existing device nodes; GPU-less hosts and CI remain unchanged.
+AMD_BINDS=()
+for d in /dev/dri/* /dev/kfd; do
+  [ -c "$d" ] || [ -b "$d" ] || continue
+  AMD_BINDS+=(--dev-bind "$d" "$d")
+done
+
 _PIXI_ROOT="$(dirname "$(dirname "$PIXI_EXE")")"  # Typically ~/.pixi
 _CONDA_PREFIX="$CONDA_PREFIX"
 
@@ -308,6 +316,7 @@ bwrap \
   "${WORKTREE_BINDS[@]}" \
   "${GIT_BINDS[@]}" \
   "${CUDA_BINDS[@]}" \
+  "${AMD_BINDS[@]}" \
   "${POLICY_ARGS[@]}" \
   "${WS_ARGS[@]}" \
   --ro-bind "$GUARD_BIN"                  "$GUARD_BIN" \
