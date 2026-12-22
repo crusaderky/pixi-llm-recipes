@@ -19,9 +19,9 @@ Trigger phrases: "update yourself", "update everything", "do a full update", "up
   A damaged env shows up as `bin/git` unable to load (`libiconv.so.2: cannot open shared
   object file`) and every plugin's `package.json` gone. Run it from the host, or run the
   underlying script directly.
-- **`pixi install -e strata`, `-e maya` and `-e design` are safe**: no host file is bind-mounted
-  over those prefixes. (The maya install compiles the CUDA engines, so it is the
-  slowest step; a no-op update rebuilds nothing.)
+- **`pixi install -e strata-cuda`, `-e strata-rocm`, `-e maya-cuda`, `-e maya-rocm` and `-e design` are safe**: no host file is
+  bind-mounted over those prefixes. (The maya installs compile the engines, so they are the slowest steps; a no-op update
+  rebuilds nothing.)
 
 Repair a half-extracted env with `pixi install -e agents` from the host. If a sandbox
 install ran anyway, tell the user to run it from the host before launching `pi`/`herdr`
@@ -39,11 +39,11 @@ nothing moved.
 3. **update-herdr-file-viewer** — version + two SHA-256 digests.
 4. **update-herdr** — stable (Linux) and preview (Windows) pins.
 5. **update-strata** — the `version` pin plus the llama.cpp commit its engine builds against,
-   then `pixi install -e strata` (the engine is compiled, so the pin alone is a half-update;
-   ~5-9 min).
+   then `pixi install -e strata-cuda` and `-e strata-rocm` on ROCm hosts (the engine is compiled, so the pin alone is a
+   half-update; ~5-9 min each).
 6. **update-maya** — the `version` pin plus the llama.cpp commit and the run requirements its
-   recipe carries, then `pixi install -e maya` (the engines are compiled, so the pin alone is a
-   half-update; no-op updates rebuild nothing). A packaged-engine recipe: a bump does not move
+   recipe carries, then `pixi install -e maya-cuda` and `-e maya-rocm` on ROCm hosts (the engines are compiled, so the pin
+   alone is a half-update; no-op updates rebuild nothing). A packaged-engine recipe: a bump does not move
    `pixi.lock`. This is the slow step (~8 min on 32 cores, twice).
 7. **update-opendesign** — the `version` tag pin, the source archive `sha256` and the
    `pnpm_version` the tag's lockfile demands, then `pixi install -e design` and the
@@ -68,13 +68,13 @@ nothing moved.
 
 ### strata
 - Version: <old> → <new>        (llama.cpp commit: <old> → <new>)
-- Engine rebuilt via `pixi install -e strata`; smoke test: <health / decode / MTP draft>
+- Engine rebuilt via `pixi install -e strata-cuda` (and `strata-rocm` on ROCm hosts); smoke test: <health / decode / MTP draft>
 - Interface touch points: all present | MISSING <list>
 - pack/MTP re-prepared: no | yes (<why>)
 
 ### maya
 - Version: <old> → <new>        (llama.cpp commit: <old> → <new>)
-- Engine rebuilt via `pixi install -e maya` (engine compile time: <min:sec>); interface break: none | <what broke>
+- Engine rebuilt via `pixi install -e maya-cuda` (and `maya-rocm` on ROCm hosts); compile time: <min:sec>; interface break: none | <what broke>
 - restart: not done — user restarts Maya
 
 ### opendesign

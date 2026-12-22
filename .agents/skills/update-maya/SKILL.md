@@ -32,8 +32,8 @@ at run time — no edit here. `maya.ini` is a choice of profile, not a pin.
 > newer than the current pin (never a downgrade).
 
 > ⚠ **Rebuild on a version increase only; leave the restart to the user.** Run the engine
-> rebuild (`pixi install -e maya`) only when the new tag is strictly newer than the current
-> pin. Do not run `maya-start`, `maya-restart`, `maya-stop`, `maya-install`, or any chat or
+> rebuild (`pixi install -e maya-cuda`, and `maya-rocm` on a host with system ROCm 10) only when the new
+> tag is strictly newer than the current pin. Do not run `maya-start`, `maya-restart`, `maya-stop`, `maya-install`, or any chat or
 > benchmark request. Report the change and let the user prepare and restart Maya.
 
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
@@ -60,19 +60,21 @@ at run time — no edit here. `maya.ini` is a choice of profile, not a pin.
    `skip` rules alone unless that release says otherwise.
 
 4. **Rebuild the engine (only when the version moved).**
-   `pixi lock` → `pixi install -e maya`. The build compiles `maya-hy4` for
+   `pixi lock` → `pixi install -e maya-cuda` (and `maya-rocm` on ROCm hosts). The CUDA build compiles `maya-hy4` for
    `cuda_architectures` and writes `build/MAYA-BUILD.json`; it does not prepare a model or
    touch a running server. An engine build that stops is reported with the compilers' last
    lines: check the recipe's `cuda-nvcc` build requirement, then that `llama_cpp_commit`
-   matches. If nothing moved, skip this step and say so.
+   matches. Then run `pixi r -e maya-cuda maya-check` (and `pixi r -e maya-rocm maya-check`
+   on ROCm hosts) to verify the compiled engines, their source hash, stamp and dynamic links.
+   If nothing moved, skip this step and say so.
 
 5. **No restart, no smoke test.** Do not run `maya-start`, `maya-restart`, `maya-stop`,
-   `maya-install`, `llama-benchy-maya`, or any llama-server command. Maya's model files, pack,
-   run config and server process are the user's to manage. Tell the user: "Maya changed to
-   <version>; the engine was rebuilt. I did not restart it — restart Maya yourself when
-   ready."
+   `maya-install`, `llama-benchy-maya`, or any llama-server command. `maya-check` above is a
+   build verification, not a model smoke test. Maya's model files, pack, run config and
+   server process are the user's to manage. Tell the user: "Maya changed to <version>; the
+   engine was rebuilt. I did not restart it — restart Maya yourself when ready."
 
 6. **Finish.** `pixi r lint`, then report the old and new pins, both llama.cpp commits, the
-   engine build time, and any interface break found in the build. `git diff --stat` must show
-   only `pixi-recipes/maya/recipe.yaml`, `pixi.lock` and — if the numbers moved — the README
-   row.
+   engine build time, the `maya-check` results, and any interface break found in the build.
+   `git diff --stat` must show only `pixi-recipes/maya/recipe.yaml`, `pixi.lock` and — if the
+   numbers moved — the README row.

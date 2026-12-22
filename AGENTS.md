@@ -23,7 +23,7 @@ perplexity.yaml              # sample config for scripts/perplexity.py
 chat-templates/              # Jinja chat templates referenced from models.ini
 perplexity/                  # archived KLD sweep outputs
 .agents/skills/              # agent skills
-.github/workflows/           # lint.yml, llamacpp.yml, pi.yml, opendesign.yml, maya.yml
+.github/workflows/           # lint.yml, llamacpp.yml, pi.yml, opendesign.yml, strata-maya.yml
 sample-data/
   wiki*.raw                  # perplexity/KLD corpora; describe-me.jpg = multimodal smoke test
   context-bench/             # books, answer keys, runner, report aggregator
@@ -64,16 +64,18 @@ pixi-recipes/
 | `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                 |
 | `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                       |
 | `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                              |
-| `strata`                                          | the `strata` recipe (linux-64 only) + `huggingface_hub`, `curl`                         | `strata-start`, `strata-stop`, `strata-restart`, `strata-install`, `strata-help`                                                                                                                  |
-| `maya`                                            | the `maya` recipe (linux-64 only) + `huggingface_hub`, `curl`                           | `maya-start`, `maya-stop`, `maya-restart`, `maya-install`, `maya-help`                                                                                                                            |
+| `strata`                                          | `huggingface_hub`, `curl`; pairs with one backend feature                               | `strata-start`, `strata-stop`, `strata-restart`, `strata-install`, `strata-help`, `strata-check`                                                                                                  |
+| `strata-{cuda,rocm}`                              | pins the `strata` recipe to one backend flag (linux-64 only)                            | —                                                                                                                                                                                                 |
+| `maya`                                            | `huggingface_hub`, `curl`; pairs with one backend feature                               | `maya-start`, `maya-stop`, `maya-restart`, `maya-install`, `maya-help`, `maya-check`                                                                                                              |
+| `maya-{cuda,rocm}`                                | pins the `maya` recipe to one backend flag (linux-64 only)                              | —                                                                                                                                                                                                 |
 | `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llamacpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
 | `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                      |
 
-Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `agents` = `pi` + `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint`, `strata` and `maya` are their features alone.
+Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `strata-cuda` and `strata-rocm` (plus the `strata` CUDA alias); `maya-cuda` and `maya-rocm` (plus the `maya` CUDA alias); `agents` = `pi` + `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint` is its feature alone.
 
 Ports: llama-server 9931, Strata 8082 (`strata.ini`), Maya 8086 (`maya.ini`).
 
-Root tasks present everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux install tasks: `install-apparmor`, `install-bin`, `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`, `install-oomd`, `install` (all seven), `uninstall`. Only the `llamacpp` tasks need `-e <env>`.
+Root tasks present everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux install tasks: `install-apparmor`, `install-bin`, `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`, `install-oomd`, `install` (all seven), `uninstall`. `llamacpp`, `strata` and `maya` tasks live in several backend environments, so pass `-e <env>` or answer pixi's prompt.
 
 ## llamacpp recipes
 
@@ -117,25 +119,27 @@ Adding a backend: add it to both `variants.yaml` matrices, add a `case` to `buil
 | `pi-home`           | Copies `skills/`, `AGENTS.md`, `keybindings.json` into `${PREFIX}/home/.pi/agent/`, `web-search.json` one level up, and seeds an empty `agent/bin/`.                       |
 | `herdr`             | Prebuilt release binaries: Linux stable (`latest.json`, `v{version_stable}`), Windows preview (`preview.json`). Context pins versions and sha256s.                         |
 | `herdr-file-viewer` | Plugin root under `${PREFIX}/home/.config/herdr/plugins/herdr-file-viewer/`: prebuilt binary + manifest/scripts/config from the tagged source, plus portable `entry.json`. |
-| `strata`            | Strata app tree plus C++/CUDA engine and image encoder, compiled at install time.                                                                                          |
+| `strata`            | Strata app tree plus C++/CUDA or C++/HIP engine and image encoder, compiled at install time (`backend` variant; HIP uses system ROCm).                                     |
+| `maya`              | Project Maya app tree, pinned llama.cpp source, and `maya-hy4`/`maya-qwen4moe` engines (`backend` variant; HIP uses system ROCm).                                          |
 | `opendesign`        | OpenDesign daemon + static UI, built from the pinned tag with conda Node + pnpm.                                                                                           |
 
 Both `herdr` recipes set `dynamic_linking.binary_relocation: false`: rattler-build's patchelf pass corrupts the static-pie musl Linux binaries. `inject-herdr-file-viewer.sh` merges the plugin into `~/.config/herdr/plugins.json` from `run-herdr.sh`, before the `PIXI`/`CONDA` env is stripped. Version bumps for all of these plus `llamacpp` have skills in `.agents/skills/`; `update-all` chains them and refreshes the lockfile.
 
-## Strata (`strata` env, `strata.ini`)
+## Strata (`strata-{cuda,rocm}` envs, `strata.ini`)
 
 [Strata](https://github.com/Niko1221/Strata) runs Qwen3.8-Flash-Next (125B MoE), Inkling-2-Mini (26.4B MoE, looped) and other models on one GPU plus system RAM, serving OpenAI/Anthropic/Responses APIs on `127.0.0.1:<port from strata.ini>` (8082). It refuses a port someone else owns and distinguishes its own `/health` (carries `"loaded"`) from llama-server's. Running it alongside llama-server is a VRAM question, not a port one.
 
-The tasks take one profile argument: a section of `strata.ini` or one of its aliases, matched case-insensitively. `strata-start` and `strata-restart` require it; `strata-stop` needs none. Several profiles share the one `strata` env.
+The tasks take one profile argument: a section of `strata.ini` or one of its aliases, matched case-insensitively. `strata-start` and `strata-restart` require it; `strata-stop` needs none. Several profiles share each backend env (`strata-cuda`, `strata-rocm`; `strata` aliases the CUDA one). The feature activation sets `STRATA_BACKEND=cuda|hip`; `--backend` is refused in `strata.ini` and must match the environment on the command line.
 
 ```bash
-pixi install -e strata          # solves + compiles the engine (~8 min on 32 cores, once)
-pixi run strata-start QFN       # first start of a profile packs the model (~2 min), then serves
-pixi run strata-install QFN     # prepare only that profile, no server
-pixi run strata-start Inkling
-pixi run strata-restart qfn     # case-insensitive profile/alias
-pixi run strata-stop            # SIGTERM, then SIGKILL
-pixi r strata-help QFN          # every setup.py parameter + that profile's value
+pixi install -e strata-cuda     # or strata-rocm on an AMD GPU with system ROCm 10 (~8 min on 32 cores, once)
+pixi run -e strata-cuda strata-start QFN       # first start of a profile packs the model (~2 min), then serves
+pixi run -e strata-cuda strata-install QFN     # prepare only that profile, no server
+pixi run -e strata-cuda strata-start Inkling
+pixi run -e strata-cuda strata-restart qfn     # case-insensitive profile/alias
+pixi run -e strata-cuda strata-stop            # SIGTERM, then SIGKILL
+pixi r -e strata-cuda strata-help QFN          # every setup.py parameter + that profile's value
+pixi r -e strata-rocm strata-check             # verify engine, vision reader, stamp and ldd links
 ```
 
 ### `strata.ini`
@@ -149,11 +153,11 @@ Precedence: command line after `--`, then `STRATA_*` env vars (`STRATA_FAMILY`, 
 - `OWN_PATH_FAMILIES` (old name `PREVIEW_FAMILIES`), e.g. `qwen36`: own engine path and GGUF, no expert pack, profile or MTP fetch; `vram-reserve-mib` is applied at prepare as `--expert-vram`.
 - `nvfp4` (ready-made packs) and `MULTI_FILE_FAMILIES` (`deepseek41`) are refused: the wrapper only implements GGUF shards into the Hub cache.
 - `inkling-2-mini` and `hy4-flash` are native families: setup.py downloads their builds (plus Inkling's Vision shard, SHA-256 checked) into `<data-dir>/models/<family>/` and fetches their own shape engine. The wrapper passes no `--gguf-dir` and writes `drafting: dfly2` for Hy4. Both families' files and shape engines are watched on start, so deleting one re-prepares it.
-- Inkling's KV dtype is FP16 (`--kv auto` means FP16 here, FP8 at 16+ parallel slots, not Flash-Next's int8 default), with automatic host offload at long contexts (`--kv-offload auto`). The wrapper pins `--kv` and `--kv-offload` into the config; setup.py ignores the flags on that path, so changing them does not re-prepare. Its DSpark drafter is part of the build, so `drafter = dspark` only pins the run config's `drafting` key (setup.py's `--drafter` does not accept it).
+- Inkling's KV dtype is FP16 (`--kv auto` means FP16 here, FP8 at 16+ parallel slots, not Flash-Next's int8 default), with automatic host offload at long contexts (`--kv-offload auto`). The wrapper pins `--kv` and `--kv-offload` into the config; setup.py ignores the flags on that path, so changing them does not re-prepare. On HIP the CUDA profile's `k8v4`/`k8v8` are mapped to `fp8` (upstream's HIP rule), not left to the engine's FP16 auto. Its DSpark drafter is part of the build, so `drafter = dspark` only pins the run config's `drafting` key (setup.py's `--drafter` does not accept it).
 - Qwen's setup has no `--kv auto`: it writes `--kv int8` above 8K context, and its own "auto" is `--kv-streaming auto` (what stays in VRAM vs host RAM, recorded as `--kv-resident N`).
 - Inkling at 131072 context grows KV elastically during prefill and OOMs around 90K tokens on a 24 GiB card with the profile's 2048 MiB reserve; use `--kv-offload on` there (all global KV in host RAM, ~1–2 tok/s decode). At 262144 the engine splits KV between VRAM and mapped host RAM at load and a full request completes. Neither engine streams KV to disk.
 - The two host-KV paths differ: QFN's `engine/src/kernels/cuda/kv_stream.cu` resolves misses and copies KV blocks into a VRAM pool (`--kv-resident`); Inkling's `ink_attn.cuh` reads mapped pinned host pointers directly from the attention kernel, so full-context decode is PCIe-bound.
-- Qwen4's GGUF builds are a family of their own: setup.py fetches Unsloth's two shards into the Hub cache, links them into `<env>/strata-models/<tag>` (the `--gguf-dir` folder), then writes a **40-block trunk view** of shard 1 with `tools/qwen4_split_gguf.py` and cuts the pack from it. The trunk view is 19 GB under `<data-dir>/models/qwen4-35b-a3b/prepared/<build>/`, because the engine wants llama.cpp's merged tensors apart; the 11.5 GiB n-gram table is _not_ copied — the engine reads it from shard 2 through `--ple-gguf`. `--ple q4|q8` is the `.strata` tier's table, not this one.
+- Qwen4's GGUF builds are a family of their own: setup.py fetches Unsloth's two shards into the Hub cache, links them into `<env>/strata-models/<tag>` (the `--gguf-dir` folder), then writes a **40-block trunk view** of shard 1 with `tools/qwen4_split_gguf.py` and cuts the pack from it. The trunk view is 19 GB under `<data-dir>/models/qwen4-35b-a3b/prepared/<build>/`, because the engine wants llama.cpp's merged tensors apart; the 11.5 GiB n-gram table is _not_ copied — the engine reads it from shard 2 through `--ple-gguf`. `--ple q4|q8` is the `.strata` tier's table, not this one. Data lives in `~/.cache/strata-data` for both backends (an explicit `--data-dir` overrides it).
 - `drafter = dflash2` on Qwen4 is a real choice: `drafting_fetch.ensure_qwen4` fetches `RadixArk/Qwen4-35B-A3B-Dflash2`, packs it and, for an engine that reads the selq4 format, converts the selector (0.41 GB of VRAM). The MTP path instead builds `<data-dir>/models/qwen4-35b-a3b/prepared/<build>/mtp-rt` from Qwen's BF16 `mtp.*` tensors at `qwen4_family.HF_REVISION` (~5 GB of range reads, 882 MB on disk); `drafter_source.state` re-makes a runtime built before the 2026-12-07 weights. A profile on `dflash2` that leaves `mtp` alone does not build that runtime at all — but `mtp = off` is **not** the way to say so: it is the family's drafting switch, and the engine then starts with `--spec 2` and no DFlash2 either. `scripts/strata/run.py` fetches the DFlash2 pack itself, resolving the engine with `drafting.installed_qwen4_engine_exe`/`is_qwen4_strata_tier` so the pack matches the tier or GGUF engine.
 
 ### Prepare, start, engine
@@ -168,33 +172,33 @@ Precedence: command line after `--`, then `STRATA_*` env vars (`STRATA_FAMILY`, 
 - `scripts/install-oomd.sh` (part of `pixi r install`) writes a `ManagedOOMMemoryPressure=auto` drop-in for `user@.service`; without it systemd-oomd can kill `systemd --user` and take the whole session down.
 - Starting from inside the Pi sandbox unshares cgroups, so the engine cannot determine its RAM budget and streams experts from the page cache instead of RAM — correct answers, lower speed. Start from the host when that matters.
 
-Strata publishes no Linux prebuilt, so the recipe runs upstream `setup.py`'s own `cmake_build` plus its definition helpers (`host_compiler_defs`, `engine_defs`), excluding `toolkit_root_defs` and `isa_floor_defs`, and writes `terminal/engine/BUILD.json`. The engine is Strata's own fused-kernel code; confirm from `strata.log` (`prompt kernels: … on the fused kernels`), not the file list. `llama_cpp_commit` in `pixi-recipes/strata/recipe.yaml` must match setup.py's `LLAMA_CPP_COMMIT`.
+Strata publishes no Linux prebuilt, so the recipe builds the engine for the selected `backend` variant (`variants.yaml`, `build.sh`), running upstream `setup.py`'s own `cmake_build` plus its definition helpers (`host_compiler_defs`, `engine_defs`), excluding `toolkit_root_defs` and `isa_floor_defs`, and writes `terminal/engine/BUILD.json` and the app-root `BUILD.json` (`backend`: `cuda`/`rocm`, `rocm_path` for HIP). The CUDA build uses conda's CUDA 13 toolkit; the HIP build uses the host's system ROCm 10 (`STRATA_ROCM_PATH`, default `/opt/rocm/core-10.0`, `STRATA_HIP_ARCHITECTURES`, default `gfx1150`), compiles `build-hip/`, `strata-device`, and the optional HIP picture reader (`strata-vision-hip`, RPATH patched with `patchelf`), and leaves the CUDA runtime out of the run requirements. The recipe also builds the **Qwen4 `q4_lite` shape engine** (`-DSTRATA_GEOMETRY=q4_lite`, target `strata`) into `${PREFIX}/.local/share/strata/components/shapes/q4_lite/engine/<version>-linux-x86_64-<backend>/` with an `engine-component.json` manifest (id `strata-q4-lite`, shape `q4_lite`, `features: [strata_on_main]`, plus `strata_q4s_tier`/`strata_spec_long_ctx` on CUDA) and the `strata-vision` (and HIP GPU) readers; otherwise Qwen4's install asks the signed feed, which has no `gfx1150` HIP `q4_lite` package. The engine is Strata's own fused-kernel code; confirm from `strata.log` (`prompt kernels: … on the fused kernels`), not the file list. `llama_cpp_commit` in `pixi-recipes/strata/recipe.yaml` must match setup.py's `LLAMA_CPP_COMMIT`.
 
 Everything in `ENGINE_SOURCES` (`CMakeLists.txt`, `cmake`, `src`, `include`, `third_party/ggml`, `third_party/strata-ggml`; plus `terminal/tools/vision` and `engine/third_party/stb` for `VISION_SOURCES`) must be installed byte for byte, or setup.py recomputes a stale hash and asks to compile with sudo. `scripts/strata/run.py` replaces `install_build_tools` with a clear error. `strata_control/` is never compiled but imported at module level by both setup.py and the server, so it must be installed too. `cuda_architectures` defaults to `86`; override with `STRATA_CUDA_ARCHITECTURES`.
 
-`scripts/strata/run.py` loads setup.py as a module and replaces: dependency installation (CUDA libs come from conda, `${PREFIX}/lib` in `BUILD.json`), model download (Hub cache + symlink folder instead of a second copy), and engine compilation. The MTP layer is fetched as byte ranges from the BF16 checkpoint into `~/.cache/strata-data/mtp`; only `rt/` is loaded, and the ~5 GB tensors plus intermediate GGUF are deleted after the build unless `--keep-mtp-inputs`. DFlash2 is fetched by `run.py` itself; GGUF-published MTP heads are llama.cpp sidecars, not Strata's `rt/` format.
+`scripts/strata/run.py` loads setup.py as a module and replaces: dependency installation (CUDA libs come from conda, `${PREFIX}/lib` in `BUILD.json`), model download (Hub cache + symlink folder instead of a second copy), and engine compilation. On HIP it also replaces `build_engine_hip` with a verification of the packaged `terminal/engine/BUILD.json` (source hash, backend, architectures, ROCm path, vision readers), so a stale or missing engine fails clearly instead of compiling at runtime; `STRATA_ENGINE_BACKEND` and `ROCM_PATH`/`HIP_PATH` are derived from the environment and `BUILD.json`. The MTP layer is fetched as byte ranges from the BF16 checkpoint into `<data-dir>/mtp`; only `rt/` is loaded, and the ~5 GB tensors plus intermediate GGUF are deleted after the build unless `--keep-mtp-inputs`. DFlash2 is fetched by `run.py` itself; GGUF-published MTP heads are llama.cpp sidecars, not Strata's `rt/` format.
 
 | What                                                                | Where                                                                    |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | app + run configs (in `terminal/`), built engine + image encoder    | `$CONDA_PREFIX/opt/strata/terminal`                                      |
 | engine sources hashed into `BUILD.json`                             | `$CONDA_PREFIX/opt/strata/engine`                                        |
-| expert pack, MTP layer                                              | `~/.cache/strata-data`                                                   |
+| expert pack, MTP layer, native builds                               | `~/.cache/strata-data`                                                   |
 | settings                                                            | `$CONDA_PREFIX/.config/strata`                                           |
 | engine components, runtime records                                  | `$CONDA_PREFIX/.local/share/strata`, `$CONDA_PREFIX/.local/state/strata` |
 | model GGUF shards                                                   | `~/.cache/huggingface/hub` (same blobs as `llama-server -hf`)            |
-| Inkling `.strata` builds                                            | `~/.cache/strata-data/models/inkling-2-mini`                             |
+| Inkling `.strata` builds                                            | `<data-dir>/models/inkling-2-mini`                                       |
 | symlink folder passed as `--gguf-dir`                               | `$CONDA_PREFIX/strata-models/<tag>`                                      |
-| Qwen4 trunk view + draft runtime (derived from the two GGUF shards) | `~/.cache/strata-data/models/qwen4-35b-a3b/prepared/<build>/`            |
-| last prepared signature of each model                               | `~/.cache/strata-data/prepared/<tag>.json`                               |
+| Qwen4 trunk view + draft runtime (derived from the two GGUF shards) | `<data-dir>/models/qwen4-35b-a3b/prepared/<build>/`                      |
+| last prepared signature of each model                               | `<data-dir>/prepared/<tag>.json`                                         |
 | server output                                                       | `strata.log` in the invoking directory                                   |
 
 `scripts/strata/run.py` redirects `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` under the prefix; older runs may have left component/state files in `~/.local/share/strata` and `~/.local/state/strata`. A family whose shape engine is missing from the prefixed component folder is re-prepared on the next start.
 
-## Project Maya (`maya` env, `maya.ini`)
+## Project Maya (`maya-{cuda,rocm}` envs, `maya.ini`)
 
-[Project Maya](https://github.com/mw00/project-maya) runs GLM-5.3(-Flash), DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Hy4-Flash, Inkling 2, Ling-3.2-air and Qwen4-35B-A3B on one consumer GPU plus RAM and an SSD, serving OpenAI/Anthropic/Responses APIs on `127.0.0.1:<port from maya.ini>` (8086). Same shape as Strata — profiles in a root ini file, one model at a time, files in the shared HF cache — with one structural difference: **every model family has its own C++/CUDA engine** (`maya`, `maya-ds4`, `maya-mm3`, `maya-hy4`, `maya-ik2`, `maya-ling`, `maya-qwen4moe`), built against the llama.cpp commit Maya pins (`LLAMA_CPP_COMMIT`).
+[Project Maya](https://github.com/mw00/project-maya) runs GLM-5.3(-Flash), DeepSeek-V4.1-Flash, MiniMax-M3.1-Flash, Hy4-Flash, Inkling 2, Ling-3.2-air and Qwen4-35B-A3B on one consumer GPU plus RAM and an SSD, serving OpenAI/Anthropic/Responses APIs on `127.0.0.1:<port from maya.ini>` (8086). Same shape as Strata — profiles in a root ini file, one model at a time, files in the shared HF cache — with one structural difference: **every model family has its own C++/CUDA or C++/HIP engine** (`maya`, `maya-ds4`, `maya-mm3`, `maya-hy4`, `maya-ik2`, `maya-ling`, `maya-qwen4moe`), built against the llama.cpp commit Maya pins (`LLAMA_CPP_COMMIT`).
 
-**The recipe compiles the two engines it deploys, and the environment has no compiler.** `pixi-recipes/maya/` installs the app tree verbatim to `$PREFIX/opt/maya`, that llama.cpp source under `opt/maya/third_party/llama.cpp`, and `build/maya-hy4` plus `build/maya-qwen4moe` — both built with Maya's own CMake flags (`-DMAYA_ENABLE_CUDA=ON`, `-DMAYA_NATIVE_EXPERTS=ON`, `-DMAYA_GGML_DIR=<the vendored llama.cpp>`, `-DCUDAToolkit_ROOT=$PREFIX`) for `cuda_architectures` (context var, `MAYA_CUDA_ARCHITECTURES` env override, default `86`). `build.sh` writes Maya's own stamp `build/MAYA-BUILD.json`: `src` = `setup.source_hash(ENGINE_SOURCES)`, `archs`, `targets: ["maya-hy4", "maya-qwen4moe"]`, `lib_dirs` (`$PREFIX/lib64`, `targets/x86_64-linux/lib`, `$PREFIX/lib` — rattler-build rewrites the build prefix in that file). Object files are dropped: without a compiler they are dead weight. `run:` carries the CUDA _runtime_ only (`cuda-cudart`, `libcublas`, `libcurand`), no `cuda-nvcc`, no `gxx_linux-64`, no `cmake`/`ninja`. CUDA is the only backend packaged; the recipe skips aarch64.
+**The recipe compiles the two engines it deploys, and the environment has no compiler.** `pixi-recipes/maya/` installs the app tree verbatim to `$PREFIX/opt/maya`, that llama.cpp source under `opt/maya/third_party/llama.cpp`, and `maya-hy4` plus `maya-qwen4moe` for the selected `backend` variant (`variants.yaml`). The CUDA variant builds `build/maya-*` with Maya's own CMake flags (`-DMAYA_ENABLE_CUDA=ON`, `-DMAYA_NATIVE_EXPERTS=ON`, `-DMAYA_GGML_DIR=<the vendored llama.cpp>`, `-DCUDAToolkit_ROOT=$PREFIX`) for `cuda_architectures` (context var, `MAYA_CUDA_ARCHITECTURES` env override, default `86`) and writes `build/MAYA-BUILD.json` with `lib_dirs` (`$PREFIX/lib64`, `targets/x86_64-linux/lib`, `$PREFIX/lib` — rattler-build rewrites the build prefix in that file). The HIP variant builds `build-hip/maya-*` against the host's system ROCm 10 (`MAYA_ROCM_PATH`, default `/opt/rocm/core-10.0`; `MAYA_HIP_ARCHITECTURES`, default `gfx1150`), writing `MAYA-BUILD.json` with `backend: "hip"`, `rocm`, and `lib_dirs: [/opt/rocm/core-10.0/lib]`; both variants write `BUILD.json` at the app root (`backend`: `cuda`/`rocm`, `rocm_path` for HIP). `src` = `setup.source_hash(ENGINE_SOURCES)`, `archs`, `targets: ["maya-hy4", "maya-qwen4moe"]`. Object files are dropped: without a compiler they are dead weight. `run:` carries the CUDA _runtime_ only (`cuda-cudart`, `libcublas`, `libcurand`) for the CUDA variant, no `cuda-nvcc`, no `gxx_linux-64`, no `cmake`/`ninja`; the ROCm variant uses the host's system ROCm. The recipe skips aarch64.
 
 That single decision cascades into `scripts/maya/run.py`:
 
@@ -205,6 +209,7 @@ That single decision cascades into `scripts/maya/run.py`:
 - **`--model-dir` is a preparation flag, never a start one.** `maya.py`'s `choose_family()` reads a `--model-dir` with no family flag as "DeepSeek's files": passing it alongside `--config` makes a Hy4-Flash start walk into the `maya-ds4` setup. The wrapper adds it only to the prepare call.
 - **The engine flags maya.py has no option for are written into the config.** `--kv`, `--kv-streaming` and `--kv-resident` live in the run config's `args`, and Maya's setup rewrites those from what it works out (its Hy4 keep list never includes `--kv`), so a value written there by hand is lost at the next prepare. `scripts/maya/run.py` writes them in after every prepare, from the profile (`kv = q8`); `CONFIG_FLAGS` are therefore part of the prepare signature, so dropping one from `maya.ini` drops it from the config too.
 - **No browser.** `maya.py` appends `--open` to its `serve/server.py` command whenever it finds a display, and a start from a task is a background service. `scripts/maya/run.py` drops `DISPLAY` and `WAYLAND_DISPLAY` from the environment the start inherits; the dashboard is served either way (`"web_ui": false` would take the page away as well).
+- **Backend selection.** `MAYA_BACKEND=cuda|hip` (set by `maya-cuda`/`maya-rocm`) picks the app tree, build folder (`build/` or `build-hip/`), run config and stamp; `--backend` is refused in `maya.ini` and must match the environment on the command line. On HIP the wrapper verifies the engine stamp (`backend`, `archs`, ROCm path, source hash) before prepare and start, runs Maya in-process with `MAYA_ALLOW_GFX1150=1` adding `gfx1150`/unified-memory to upstream's tables, keeping the app tree as cwd, and treats an engine it did not package as an error instead of compiling one. `maya-check` (run by CI) verifies the binaries, source hashes, stamps and ldd links.
 
 ### `maya.ini`
 
@@ -239,7 +244,7 @@ Two profiles ship. **Hy4-Flash · Maya-S**: `model = hy4-flash-maya-s`, `context
 
 Both Pi launchers run `scripts/maya/inject-model.sh` beside the Strata injector: every profile becomes a model of the `maya` provider (`openai-completions`, reasoning on, images only when the profile does not set `no-vision`), with the id from the installed run config's `model_name` (or the family's default id before it is prepared). `llama-benchy-maya` reads the model id off the live server and picks the tokenizer for it, like `llama-benchy-strata`.
 
-`MAYA_UPDATE_CHECK=0` is set by the tasks: the dashboard's Update button would `git pull` into the cache copy of the app tree, and a version bump here is a recipe bump. CI only compiles the engine (`maya.yml`: `pixi install -e maya`, then the `maya-hy4` and `maya-qwen4moe` binaries, their stamp and their dynamic links); no model files are involved.
+`MAYA_UPDATE_CHECK=0` is set by the tasks: the dashboard's Update button would `git pull` into the cache copy of the app tree, and a version bump here is a recipe bump. CI compiles the engine for both backends (`strata-maya.yml`: `pixi install -e maya-{cuda,rocm}` then `maya-check`, and likewise `strata-{cuda,rocm}` / `strata-check`); no model files are involved.
 
 ### What the Hy4-Flash deployment taught
 
@@ -299,7 +304,7 @@ pi-subagents' `machine: "local"` / saved Herdr machines do not work inside this 
 
 ### CI
 
-`.github/workflows/{lint,llamacpp,pi,opendesign,maya}.yml`. `maya.yml` builds the maya recipe so both CUDA engine compiles are exercised (no GPU needed, 180-minute cap); the model files never enter CI. Every Pi step has `timeout-minutes: 10` as a backstop for turns that finish but leave an idle SSE socket open; `pi.yml` also caps the job at 30 minutes. The model is `LFM2.5-230M` (147 MB, fast on a cold runner); its tool calls are guesses, so `-nt` keeps pure-text steps honest and a `--tools bash` step may emit a question instead of a command. The wrapper steps use `working-directory: ../dummy` to avoid prefilling this repo's large `AGENTS.md` on a small CPU-only model. Both Pi and llamacpp workflows cache `~/.cache/huggingface/hub` under `hf-hub-<os>-${{ hashFiles('models.ini') }}`; the model pin belongs in the key because an existing cache entry is never overwritten. `llamacpp.yml` has no job timeout because source backends legitimately compile for a long time.
+`.github/workflows/{lint,llamacpp,pi,opendesign,strata-maya}.yml`. `strata-maya.yml` builds each recipe for CUDA and ROCm (no GPU needed; system ROCm 10 apt packages installed for the ROCm jobs) and runs the single task `maya-check`/`strata-check` per environment; the checks live in `scripts/{maya,strata}/check.py` and are plain tasks so they can be run locally. The model files never enter CI. Every Pi step has `timeout-minutes: 10` as a backstop for turns that finish but leave an idle SSE socket open; `pi.yml` also caps the job at 30 minutes. The model is `LFM2.5-230M` (147 MB, fast on a cold runner); its tool calls are guesses, so `-nt` keeps pure-text steps honest and a `--tools bash` step may emit a question instead of a command. The wrapper steps use `working-directory: ../dummy` to avoid prefilling this repo's large `AGENTS.md` on a small CPU-only model. Both Pi and llamacpp workflows cache `~/.cache/huggingface/hub` under `hf-hub-<os>-${{ hashFiles('models.ini') }}`; the model pin belongs in the key because an existing cache entry is never overwritten. `llamacpp.yml` has no job timeout because source backends legitimately compile for a long time.
 
 ## Python tooling
 
@@ -359,20 +364,22 @@ pixi run -e llamacpp-source-cuda llamacpp-restart
 pixi run -e llamacpp-source-cuda llama-list-devices
 pixi run -e llamacpp-source-cuda llama-hello
 
-# Strata
-pixi install -e strata
-pixi run strata-start QFN
-pixi run strata-install QFN
-pixi run strata-stop
-pixi r strata-help QFN
+# Strata (add -e strata-rocm on an AMD GPU)
+pixi install -e strata-cuda
+pixi r -e strata-cuda strata-start QFN
+pixi r -e strata-cuda strata-install QFN
+pixi r -e strata-cuda strata-stop
+pixi r -e strata-cuda strata-help QFN
+pixi r -e strata-cuda strata-check
 
-# Maya
-pixi install -e maya
-pixi r maya-install Hy4                  # fetch the files, link them, build the pack, write the config
-pixi r maya-start Hy4                    # serve on :8086 (also prepares on a first start)
-pixi r maya-restart Hy4
-pixi r maya-stop
-pixi r maya-help Hy4
+# Maya (add -e maya-rocm on an AMD GPU)
+pixi install -e maya-cuda
+pixi r -e maya-cuda maya-install Hy4     # fetch the files, link them, build the pack, write the config
+pixi r -e maya-cuda maya-start Hy4       # serve on :8086 (also prepares on a first start)
+pixi r -e maya-cuda maya-restart Hy4
+pixi r -e maya-cuda maya-stop
+pixi r -e maya-cuda maya-help Hy4
+pixi r -e maya-cuda maya-check
 pixi run llama-benchy-maya
 
 # Agents. Exactly one positional arg (workspace, `-` = temp dir); flags go after `--`.

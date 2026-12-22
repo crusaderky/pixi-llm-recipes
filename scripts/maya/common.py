@@ -30,6 +30,8 @@ INI_NAME = "maya.ini"
 PROFILE_ENV = "MAYA_PROFILE"
 #: the installed app tree, for working on this repo without the pixi task
 APP_ENV = "MAYA_APP"
+#: the backend environment selects this; upstream's spelling is cuda/hip
+BACKEND_ENV = "MAYA_BACKEND"
 #: a profile's description, not a maya.py flag
 PROFILE_META_KEYS = frozenset({"aliases"})
 
@@ -90,7 +92,7 @@ CONFIG_FLAGS = frozenset({"--kv", "--kv-streaming", "--kv-resident"})
 
 #: set by scripts/maya/run.py itself, and refused in maya.ini
 WRAPPER_SET = {
-    "--backend": "this project packages the CUDA backend only (the recipe is CUDA-only)",
+    "--backend": "selected by the maya-cuda/maya-rocm environment, not by a model profile",
     "--model-dir": "scripts/maya/run.py sets it to the folder of hard links into the shared "
     "Hugging Face cache",
     "--models-dir": "scripts/maya/run.py sets it to the app tree's models/ folder",
@@ -166,6 +168,73 @@ def ini_path() -> Path:
 def selected_profile() -> str | None:
     """The profile the tasks were called with, if any (they export MAYA_PROFILE)."""
     return os.environ.get(PROFILE_ENV) or None
+
+
+def normalize_backend(value: str) -> str:
+    """One spelling for the recipe's rocm variant and upstream's HIP backend."""
+    value = value.strip().lower()
+    value = "hip" if value == "rocm" else value
+    if value not in ("cuda", "hip"):
+        sys.exit(f"{BACKEND_ENV}={value!r}: expected cuda or rocm/hip")
+    return value
+
+
+def app_backend(app: Path) -> str:
+    """The backend an installed app tree was built for; old trees default to CUDA."""
+    try:
+        record = json.loads((app / "BUILD.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return "cuda"
+    if isinstance(record, dict) and record.get("backend"):
+        return normalize_backend(str(record["backend"]))
+    return "cuda"
+
+
+def backend() -> str:
+    """Select the environment backend, honoring explicit roots and legacy trees."""
+    configured = os.environ.get(BACKEND_ENV)
+    override = os.environ.get(APP_ENV)
+    if override:
+        root = Path(override)
+        if (root / "maya.py").is_file():
+            selected = app_backend(root)
+            if configured and normalize_backend(configured) != selected:
+                sys.exit(
+                    f"{BACKEND_ENV}={configured} conflicts with {override} "
+                    f"({selected} backend)"
+                )
+            return selected
+    if configured:
+        return normalize_backend(configured)
+    prefix = os.environ.get("CONDA_PREFIX")
+    if prefix:
+        root = Path(prefix) / "opt" / "maya"
+        if (root / "maya.py").is_file():
+            return app_backend(root)
+    found = {
+        app_backend(root)
+        for root in repo_root().glob(".pixi/envs/*/opt/maya")
+        if (root / "maya.py").is_file()
+    }
+    return found.pop() if len(found) == 1 else "cuda"
+
+
+def configure_backend(app: Path) -> str:
+    """Point upstream's HIP discovery at the system ROCm used by the recipe."""
+    selected = backend()
+    if selected == "hip":
+        try:
+            record = json.loads((app / "BUILD.json").read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            record = {}
+        rocm = (
+            record.get("rocm_path")
+            or os.environ.get("ROCM_PATH")
+            or "/opt/rocm/core-10.0"
+        )
+        os.environ["ROCM_PATH"] = rocm
+        os.environ["HIP_PATH"] = rocm
+    return selected
 
 
 def _ini_parser(path: Path) -> configparser.ConfigParser:
@@ -421,16 +490,26 @@ def record_prepared(tag: str, signature: Sequence[Sequence[str]]) -> None:
 
 
 def package_app_dirs() -> list[Path]:
-    """Every installed Maya app tree this machine could be talking to: $MAYA_APP, the env
-    itself, or this repo's own .pixi/envs/maya."""
+    """Installed Maya app trees for the selected backend, environment first.
+
+    Run configs, packs and preparation records live below each app tree, so a
+    fallback must never select the other backend's tree.
+    """
     root = os.environ.get(APP_ENV)
     prefix = os.environ.get("CONDA_PREFIX")
-    candidates = [
-        Path(root) if root else None,
-        Path(prefix) / "opt" / "maya" if prefix else None,
-        repo_root() / ".pixi" / "envs" / "maya" / "opt" / "maya",
+    names = ("maya", "maya-cuda", "maya-rocm")
+    candidates = [Path(root) if root else None]
+    if prefix:
+        candidates.append(Path(prefix) / "opt" / "maya")
+        candidates.extend(Path(prefix).parent / name / "opt" / "maya" for name in names)
+    candidates.extend(
+        repo_root() / ".pixi" / "envs" / name / "opt" / "maya" for name in names
+    )
+    return [
+        path
+        for path in dict.fromkeys(candidates)
+        if path and (path / "maya.py").is_file() and app_backend(path) == backend()
     ]
-    return [path for path in candidates if path and (path / "maya.py").is_file()]
 
 
 def package_app_dir() -> Path:
@@ -480,8 +559,16 @@ def config_for(app: Path, model: str | None) -> Path | None:
     """
     if not model:
         return None
+    selected = backend()
+    names = {f"maya-{model}", model}
+    if selected == "hip":
+        # Some upstream families (not the two shipped profiles) add this suffix.
+        names.update({f"maya-{model}-hip", f"{model}-hip"})
     for path in configs(app):
-        if path.stem in (f"maya-{model}", model):
+        cfg = read_config(path) or {}
+        if normalize_backend(str(cfg.get("backend", "cuda"))) != selected:
+            continue
+        if path.stem in names:
             return path
     return None
 

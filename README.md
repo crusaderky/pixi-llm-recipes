@@ -47,8 +47,10 @@ There are multiple pixi environments to choose from:
 
 | Environment              | Build            | Backend  | Linux x64 | Linux ARM | Windows x64 |
 | ------------------------ | ---------------- | -------- | --------- | --------- | ----------- |
-| `strata`                 | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
-| `maya`                   | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
+| `strata-cuda`            | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
+| `strata-rocm`            | from sources     | ROCm 10  | ✅        | 🔴        | 🔴          |
+| `maya-cuda`              | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
+| `maya-rocm`              | from sources     | ROCm 10  | ✅        | 🔴        | 🔴          |
 | `llamacpp-source-cpu`    | from sources     | CPU only | ✅        | ✅        | 🔴          |
 | `llamacpp-source-cuda`   | from sources     | CUDA 13  | ✅        | 🔴        | 🔴          |
 | `llamacpp-source-vulkan` | from sources     | Vulkan   | ✅        | ✅        | 🔴          |
@@ -61,16 +63,23 @@ There are multiple pixi environments to choose from:
 Binary environments are faster to install; source environments can be adapted to compile
 PRs and forks.
 
-`llamacpp-source-rocm` compiles against the **system** ROCm rather than conda packages,
-because conda-forge does not ship hipBLAS/rocBLAS. It expects **ROCm 10** from AMD's apt
-repo at `https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/`, installed under
-`/opt/rocm/core-10.0`, and targets `gfx1150` (Strix Point iGPU) by default. Override with
-`LLAMA_GPU_TARGETS=<gfx…> pixi install -e llamacpp-source-rocm`; other targets also need
-the matching `amdrocm-core10.0-<gfx>` apt package. `LLAMA_ROCM_PATH=<prefix>` selects a
-different ROCm install, which must then also be present at runtime — unlike the
-self-contained CUDA/Vulkan builds.
+### Dependencies for ROCm (AMD GPUs)
 
-To start llamacpp interactively (you will be asked on which environment you want to run):
+`strata-rocm`, `maya-rocm` and `llamacpp-source-rocm` compile against the **system** ROCm
+rather than conda packages, because conda-forge does not ship hipBLAS/rocBLAS (nor the
+HIP compiler and device libraries as one toolchain). They expect **ROCm 10** from AMD's
+apt repo at `https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/`, installed under
+`/opt/rocm/core-10.0`, and target `gfx1150` (Strix Point / Gorgon Point iGPU) by default.
+Override the target with `LLAMA_GPU_TARGETS=<gfx…>`,
+`STRATA_HIP_ARCHITECTURES=<gfx…>` or `MAYA_HIP_ARCHITECTURES=<gfx…>` before installing
+the environment; other targets also need the matching `amdrocm-core10.0-<gfx>` apt
+package. `LLAMA_ROCM_PATH`, `STRATA_ROCM_PATH` and `MAYA_ROCM_PATH` select a different
+ROCm install, which must then also be present at runtime — unlike the self-contained
+CUDA/Vulkan builds. The CUDA environments (`strata-cuda` and `maya-cuda`) do not need ROCm.
+
+## llama.cpp
+
+To start llama.cpp interactively (you will be asked on which environment you want to run):
 
 ```bash
 pixi r llama-version       # llama-server --version
@@ -94,23 +103,25 @@ Anthropic- and Responses-compatible APIs. Profiles live in `strata.ini`; the def
 port is **8082**.
 
 ```bash
-pixi install -e strata           # (optional) solve the environment and compile the engine
-pixi r strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
-pixi r strata-install Inkling    # (optional) prepare Inkling-2-Mini
-pixi r strata-install Hy4        # (optional) prepare Hy4-Flash
-pixi r strata-install Qwen4-35B  # (optional) prepare Qwen4-35B-A3B
-pixi r strata-start QFN          # Start server for Qwen3.8-Flash-Next
-pixi r strata-start Inkling      # Start server for Inkling-2-Mini
-pixi r strata-start Hy4          # Start server for Hy4-Flash
-pixi r strata-start Qwen4-35B    # Start server for Qwen4-35B-A3B
-pixi r strata-restart QFN        # Restart a named model
-pixi r strata-stop               # Stops whichever profile is running
-pixi r strata-help QFN           # Everything you can put in that profile
+pixi install -e strata-cuda      # (optional) compile the engine; strata-rocm on AMD (`strata` is the CUDA alias)
+pixi r -e strata-cuda strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
+pixi r -e strata-cuda strata-install Inkling    # (optional) prepare Inkling-2-Mini
+pixi r -e strata-cuda strata-install Hy4        # (optional) prepare Hy4-Flash
+pixi r -e strata-cuda strata-install Qwen4-35B  # (optional) prepare Qwen4-35B-A3B
+pixi r -e strata-cuda strata-start QFN          # Start server for Qwen3.8-Flash-Next
+pixi r -e strata-cuda strata-start Inkling      # Start server for Inkling-2-Mini
+pixi r -e strata-cuda strata-start Hy4          # Start server for Hy4-Flash
+pixi r -e strata-cuda strata-start Qwen4-35B    # Start server for Qwen4-35B-A3B
+pixi r -e strata-cuda strata-restart QFN        # Restart a named model
+pixi r -e strata-cuda strata-stop               # Stops whichever profile is running
+pixi r -e strata-cuda strata-help QFN           # Everything you can put in that profile
 ```
 
+Derived state (`.strata` builds, packs, MTP layers, preparation records) lives in
+`~/.cache/strata-data`.
+
 GGUFs are downloaded into the Hugging Face cache (`~/.cache/huggingface/hub`),
-shared with llama-server; downloaded `.strata` files live in
-`~/.cache/strata-data`. Strata's other user files stay within the Pixi environment.
+shared with llama-server. Strata's other user files stay within the Pixi environment.
 The server's log goes to `strata.log` in the project root directory.
 
 Both pi launchers (`pi` and `pi-unsafe`) add every profile in `strata.ini` to
@@ -127,15 +138,20 @@ On Ubuntu 24.04, strata cause random restarts of the whole X server.
 supports different models. Profiles live in `maya.ini`; the default port is **8086**.
 
 ```bash
-pixi install -e maya         # the app, engines, and Python runtime
-pixi r maya-install Hy4      # fetch the model files, link them, build the pack, write the config
-pixi r maya-install Qwen4
-pixi r maya-start Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
-pixi r maya-start Qwen4
-pixi r maya-restart Hy4      # restart a named model
-pixi r maya-stop             # stop whichever profile is running
-pixi r maya-help Hy4         # every parameter you can put in that profile
+pixi install -e maya-cuda    # the app, engines, and Python runtime; maya-rocm on AMD (`maya` is the CUDA alias)
+pixi r -e maya-cuda maya-install Hy4      # fetch the model files, link them, build the pack, write the config
+pixi r -e maya-cuda maya-install Qwen4
+pixi r -e maya-cuda maya-start Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
+pixi r -e maya-cuda maya-start Qwen4
+pixi r -e maya-cuda maya-restart Hy4      # restart a named model
+pixi r -e maya-cuda maya-stop             # stop whichever profile is running
+pixi r -e maya-cuda maya-help Hy4         # every parameter you can put in that profile
 ```
+
+Pass `-e maya-rocm` instead of `-e maya-cuda` on an AMD GPU; pixi prompts when a task
+exists in both environments and `-e` is omitted. `maya-rocm` sets `MAYA_BACKEND=hip` and
+enables the Gorgon Point host's `gfx1150` override; both environments keep their own run
+configs (`build/MAYA-BUILD.json` for CUDA, `build-hip/MAYA-BUILD.json` for ROCm).
 
 GGUFs are downloaded in `~/.cache/huggingface/hub`, shared with llama.cpp and Strata.
 Both pi launchers add every profile in `maya.ini` as a model of the `maya` provider.
@@ -173,6 +189,9 @@ the router started with `pixi r llamacpp-start`.
 | llama.cpp             | LFM2.5-230M        | 5.26 | 147 MiB   | 32k q8/q5      | 724 MiB              | 59,000 tok/s        | 600 tok/s          | 🔴     |
 
 **Notes:**
+
+All benchmark numbers in this table were measured on the **CUDA** setup (RTX 3090); the
+ROCm backends are supported but remain unbenchmarked here.
 
 - <sup>1</sup>Process total measured by nvidia-smi on RTX 3090
 - <sup>2</sup>Measured with `llama-benchy` on RTX 3090 with

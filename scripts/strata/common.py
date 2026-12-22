@@ -13,6 +13,7 @@ selection the first section wins. Precedence, highest first: the command line, t
 from __future__ import annotations
 
 import configparser
+import hashlib
 import importlib.util
 import json
 import os
@@ -28,6 +29,8 @@ INI_SECTION = (
     "strata"  # the single-profile section, still read when nothing else is selected
 )
 PROFILE_ENV = "STRATA_PROFILE"
+#: the backend environment selects this; upstream's spelling is cuda/hip
+BACKEND_ENV = "STRATA_BACKEND"
 #: a profile's description, not a setup.py flag
 PROFILE_META_KEYS = frozenset({"aliases"})
 #: what this wrapper records per model: the part of the command line setup.py reads only
@@ -128,6 +131,162 @@ def selected_profile() -> str | None:
     return os.environ.get(PROFILE_ENV) or None
 
 
+def normalize_backend(value: str) -> str:
+    """One spelling for the recipe's rocm variant and upstream's HIP backend."""
+    value = value.strip().lower()
+    value = "hip" if value == "rocm" else value
+    if value not in ("cuda", "hip"):
+        sys.exit(f"{BACKEND_ENV}={value!r}: expected cuda or rocm/hip")
+    return value
+
+
+def app_backend(root: Path) -> str:
+    """The backend an installed app tree was built for; old trees default to CUDA."""
+    for path in (
+        root / "BUILD.json",
+        root / "terminal" / "engine" / "BUILD.json",
+        root / "engine" / "BUILD.json",
+    ):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("backend"):
+            return normalize_backend(str(record["backend"]))
+    return "cuda"
+
+
+def backend() -> str:
+    """Select the environment backend, honoring explicit roots and legacy trees."""
+    configured = os.environ.get(BACKEND_ENV)
+    override = os.environ.get("STRATA_ROOT")
+    if override:
+        root = Path(override)
+        if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file():
+            selected = app_backend(root)
+            if configured and normalize_backend(configured) != selected:
+                sys.exit(
+                    f"{BACKEND_ENV}={configured} conflicts with {override} "
+                    f"({selected} backend)"
+                )
+            return selected
+    if configured:
+        return normalize_backend(configured)
+    prefix = os.environ.get("CONDA_PREFIX")
+    if prefix:
+        root = Path(prefix) / "opt" / "strata"
+        if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file():
+            return app_backend(root)
+    found = {
+        app_backend(root)
+        for root in repo_root().glob(".pixi/envs/*/opt/strata")
+        if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file()
+    }
+    return found.pop() if len(found) == 1 else "cuda"
+
+
+def q4_lite_component(app: Path, selected: str) -> Path | None:
+    """Write the q4_lite shape engine manifest from the installed component binaries."""
+    engine = app / "terminal" / "engine"
+    if not engine.is_dir():
+        engine = app / "engine"
+    try:
+        stamp = json.loads((engine / "BUILD.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    version = str(stamp.get("version") or "")
+    if not version:
+        return None
+    prefix = Path(os.environ.get("CONDA_PREFIX") or app.parents[1])
+    comp = (
+        prefix
+        / ".local"
+        / "share"
+        / "strata"
+        / "components"
+        / "shapes"
+        / "q4_lite"
+        / "engine"
+        / f"{version}-linux-x86_64-{selected}"
+    )
+    if not (comp / "strata").is_file():
+        return None
+    raw_archs = stamp.get("archs") or []
+    archs = (
+        [str(a) for a in raw_archs]
+        if selected == "hip"
+        else [
+            str(a) if str(a).startswith(("sm_", "compute_")) else f"sm_{a}"
+            for a in raw_archs
+        ]
+    )
+    names = ["strata", "strata-vision", "strata-vision-hip", "BUILD.json"]
+    files = []
+    for name in names:
+        path = comp / name
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        files.append(
+            {
+                "path": name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        )
+    features = ["strata_on_main"]
+    if selected == "cuda":
+        features += ["strata_q4s_tier", "strata_spec_long_ctx"]
+    manifest = {
+        "schema_version": 2,
+        "id": "strata-q4-lite",
+        "name": "strata-q4-lite",
+        "shape": "q4_lite",
+        "version": version,
+        "platform": "linux-x86_64",
+        "backend": selected,
+        "archs": archs,
+        "min_driver": {},
+        "build_id": "recipe-" + str(stamp.get("src") or "local"),
+        "entrypoint": "strata",
+        "files": files,
+        "features": features,
+        "signature": None,
+    }
+    text = json.dumps(manifest, indent=1) + "\n"
+    path = comp / "engine-component.json"
+    try:
+        current = path.read_text(encoding="utf-8") if path.is_file() else None
+    except OSError:
+        current = None
+    if current != text:
+        try:
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError:
+            return None
+    return comp
+
+
+def configure_backend(root: Path) -> str:
+    """Make upstream's component and ROCm discovery agree with this environment."""
+    selected = backend()
+    os.environ["STRATA_ENGINE_BACKEND"] = selected
+    if selected == "hip":
+        rocm = os.environ.get("ROCM_PATH")
+        for path in (root / "BUILD.json", root / "terminal" / "engine" / "BUILD.json"):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError):
+                continue
+            rocm = record.get("rocm_path") or record.get("rocm") or rocm
+        rocm = rocm or "/opt/rocm/core-10.0"
+        os.environ["ROCM_PATH"] = rocm
+        os.environ["HIP_PATH"] = rocm
+    return selected
+
+
 def _ini_parser(path: Path) -> configparser.ConfigParser:
     if not path.is_file():
         sys.exit(
@@ -218,6 +377,11 @@ def read_ini(path: Path | None = None, profile: str | None = None) -> list[Pair]
                 f"{path}: {GGUF_DIR_FLAG} is set by scripts/strata/run.py itself: it is the "
                 "folder of symlinks into ~/.cache/huggingface/hub, the same blobs "
                 "llama-server -hf downloads."
+            )
+        if flag == "--backend":
+            sys.exit(
+                f"{path}: --backend is selected by the strata-cuda/strata-rocm environment, "
+                "not by a model profile"
             )
         if flag in VALUELESS_FLAGS:
             if (value or "").lower() in OFF_VALUES:
@@ -374,24 +538,32 @@ def record_prepared(data: Path, tag: str, signature: Sequence[Sequence[str]]) ->
 
 
 def app_dirs() -> list[Path]:
-    """Every installed Strata app tree this machine could be talking to: $STRATA_ROOT, the
-    strata env itself, a sibling env of it, or this repo's own .pixi/envs/strata."""
+    """Installed Strata app trees for the selected backend, newest environment first.
+
+    CUDA and HIP have separate prefixes and run configs. The explicit fallback names
+    keep manual/help/injector use from silently selecting the other backend's tree.
+    """
     prefix = os.environ.get("CONDA_PREFIX")
     root = os.environ.get("STRATA_ROOT")
-    candidates = [
-        Path(root) if root else None,
-        Path(prefix) / "opt" / "strata" if prefix else None,
-        Path(prefix).parent / "strata" / "opt" / "strata" if prefix else None,
-        repo_root() / ".pixi" / "envs" / "strata" / "opt" / "strata",
-    ]
+    names = ("strata", "strata-cuda", "strata-rocm")
+    candidates = [Path(root) if root else None]
+    if prefix:
+        candidates.append(Path(prefix) / "opt" / "strata")
+        candidates.extend(
+            Path(prefix).parent / name / "opt" / "strata" for name in names
+        )
+    candidates.extend(
+        repo_root() / ".pixi" / "envs" / name / "opt" / "strata" for name in names
+    )
     # 0.2.16 moved setup.py one level down into terminal/; both layouts are one app tree.
     return [
         path
-        for path in candidates
+        for path in dict.fromkeys(candidates)
         if path
         and (
             (path / "setup.py").is_file() or (path / "terminal" / "setup.py").is_file()
         )
+        and app_backend(path) == backend()
     ]
 
 
@@ -742,5 +914,8 @@ def prepare_flags(setup: ModuleType) -> list[str]:
     neither one of its start-path flags nor a one-shot command.  Changing one of these in
     strata.ini re-prepares (``prepare_signature``)."""
     return sorted(
-        set(setup_flags(setup)) - START_FLAGS - COMMAND_FLAGS - {GGUF_DIR_FLAG}
+        set(setup_flags(setup))
+        - START_FLAGS
+        - COMMAND_FLAGS
+        - {GGUF_DIR_FLAG, "--backend"}
     )
