@@ -31,10 +31,6 @@ if [ ! -f "${LLAMA_SRC}/ggml/CMakeLists.txt" ]; then
     exit 1
 fi
 export MAYA_SRC LLAMA_SRC
-export BACKEND="${BACKEND:-cuda}"
-export MAYA_CUDA_ARCHITECTURES="${MAYA_CUDA_ARCHITECTURES:-86}"
-export MAYA_HIP_ARCHITECTURES="${MAYA_HIP_ARCHITECTURES:-gfx1150}"
-export ROCM_PATH="${ROCM_PATH:-/opt/rocm/core-10.0}"
 
 python - <<'PYEOF'
 import os
@@ -86,7 +82,7 @@ rm -rf "${APPDIR}/third_party/llama.cpp/.git" \
     "${APPDIR}/third_party/llama.cpp/docs" \
     "${APPDIR}/third_party/llama.cpp/models" # 55 MB of vocab GGUFs
 
-python - "${APPDIR}" "${LLAMA_COMMIT}" "${BACKEND}" "${ROCM_PATH}" <<'PYEOF'
+python - "${APPDIR}" "${LLAMA_COMMIT}" <<'PYEOF'
 import json
 import os
 import pathlib
@@ -97,17 +93,15 @@ meta = {
     "version": (app / "VERSION").read_text(encoding="utf-8").strip(),
     "llama_cpp_commit": sys.argv[2],
     "llama_dir": "third_party/llama.cpp",
-    "backend": sys.argv[3],
 }
-if sys.argv[3] == "rocm":
-    meta["rocm_path"] = sys.argv[4]
 (app / "BUILD.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
 print(f"  app tree: {app} ({meta})", flush=True)
 PYEOF
 
-# Maya's own CMake invocation (maya.py's compile_engine/compile_engine_hip), minus
-# what only makes sense on the machine that runs the engine: architecture lists come
-# from the recipe and the toolkit is either this prefix or the system ROCm.
+# Maya's own CMake invocation (maya.py's compile_engine), minus what only makes sense
+# on the machine that runs the engine: the architecture list comes from the recipe and
+# the toolkit is this build prefix's.
+export MAYA_CUDA_ARCHITECTURES="${MAYA_CUDA_ARCHITECTURES:-86}"
 export APPDIR
 
 python - <<'PYEOF'
@@ -123,167 +117,6 @@ app = pathlib.Path(os.environ["APPDIR"])
 prefix = pathlib.Path(os.environ["PREFIX"])
 sys.path.insert(0, str(app))
 import setup as S  # noqa: E402  Maya's own helper: source_hash() and ENGINE_SOURCES
-
-backend = os.environ["BACKEND"]
-if backend == "rocm":
-    # Upstream compile_engine_hip: HIP + the mandatory GGML MMQ prefill path and
-    # the same architecture list for the engine and Qwen4. No conda HIP packages
-    # are used; ROCM_PATH names the host's complete system installation.
-    root = pathlib.Path(os.environ["ROCM_PATH"])
-    archs = [
-        a.strip()
-        for a in os.environ["MAYA_HIP_ARCHITECTURES"].replace(",", ";").split(";")
-        if a.strip()
-    ]
-    if not archs:
-        sys.exit("MAYA_HIP_ARCHITECTURES is empty")
-    if not (root / "bin" / "hipcc").is_file():
-        sys.exit(f"no hipcc in {root}/bin; set MAYA_ROCM_PATH to the system ROCm prefix")
-    if not (root / "include" / "hip" / "hip_runtime.h").is_file():
-        sys.exit(f"no HIP headers in {root}/include; install the system ROCm development files")
-    if not any((root / d / "cmake" / "hip-lang" / "hip-lang-config.cmake").is_file() for d in ("lib", "lib64")):
-        sys.exit(f"no CMake HIP language package under {root}; install the system ROCm development files")
-    if not any(list((root / d).glob("libhipblas.so*")) for d in ("lib", "lib64")):
-        sys.exit(f"no libhipblas.so under {root}; install the system ROCm BLAS development package")
-
-    clang = next(
-        (
-            p
-            for p in (
-                root / "llvm" / "bin" / "clang++",
-                root / "lib" / "llvm" / "bin" / "clang++",
-                root / "lib64" / "llvm" / "bin" / "clang++",
-                root / "lib64" / "rocm" / "llvm" / "bin" / "clang++",
-                root / "bin" / "clang++",
-            )
-            if p.is_file()
-        ),
-        None,
-    )
-    if clang is None:
-        sys.exit(f"no HIP clang++ under {root}; set MAYA_ROCM_PATH to a complete ROCm prefix")
-    cmake = shutil.which("cmake")
-    ninja = shutil.which("ninja")
-    host = shutil.which("x86_64-conda-linux-gnu-c++") or shutil.which("g++")
-    missing = [n for n, p in (("cmake", cmake), ("ninja", ninja)) if not p]
-    if missing:
-        sys.exit(f"the build environment has no {', '.join(missing)} (recipe build requirements)")
-
-    lib_dirs = [str(p) for p in (root / "lib", root / "lib64") if p.is_dir()]
-    os.environ.update(
-        {
-            "HIP_PLATFORM": "amd",
-            "HIP_COMPILER": "clang",
-            "HIP_RUNTIME": "rocclr",
-            "ROCM_PATH": str(root),
-            "HIP_PATH": str(root),
-            "LD_LIBRARY_PATH": os.pathsep.join(
-                lib_dirs + ([os.environ["LD_LIBRARY_PATH"]] if os.environ.get("LD_LIBRARY_PATH") else [])
-            ),
-            "PATH": os.pathsep.join([str(root / "bin"), str(clang.parent), os.environ.get("PATH", "")]),
-        }
-    )
-    llama = app / "third_party" / "llama.cpp"
-    build = app / "build-hip"
-    hip_archs = ";".join(archs)
-    hip_flags = f"--rocm-path={root}"
-    # Match conda GCC's sysroot and library search for ROCm clang's host link;
-    # its linker scripts otherwise name absolute /lib64 paths that do not exist
-    # in the build sandbox.
-    if os.environ.get("CONDA_BUILD_SYSROOT"):
-        hip_flags = f"--sysroot={os.environ['CONDA_BUILD_SYSROOT']} {hip_flags}"
-        build_prefix = pathlib.Path(os.environ.get("BUILD_PREFIX", str(prefix)))
-        gcc_root = build_prefix / "lib" / "gcc"
-        gcc_dirs = sorted(
-            p for p in gcc_root.glob("x86_64-conda-linux-gnu/*") if (p / "libstdc++.so").is_file()
-        )
-        if gcc_dirs:
-            gcc = gcc_dirs[-1]
-            hip_flags += (
-                f" -B{gcc} -L{gcc} -L{prefix / 'lib'}"
-                f" -isystem {gcc}/include/c++ -isystem {gcc}/include/c++/x86_64-conda-linux-gnu"
-                f" -isystem {gcc}/include/c++/backward"
-            )
-    conf = [
-        cmake,
-        "-G",
-        "Ninja",
-        f"-DCMAKE_MAKE_PROGRAM={ninja}",
-        "-S",
-        str(app),
-        "-B",
-        str(build),
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMAYA_ENABLE_HIP=ON",
-        "-DMAYA_ENABLE_CUDA=OFF",
-        "-DMAYA_PREFILL_MMQ=ON",
-        "-DMAYA_NATIVE_EXPERTS=ON",
-        "-DMAYA_BUILD_TESTS=OFF",
-        f"-DCMAKE_HIP_ARCHITECTURES={hip_archs}",
-        f"-DQ4_HIP_ARCHITECTURES={hip_archs}",
-        f"-DCMAKE_HIP_COMPILER={clang}",
-        f"-DCMAKE_HIP_COMPILER_ROCM_ROOT={root}",
-        f"-DCMAKE_PREFIX_PATH={root}",
-        f"-DCMAKE_HIP_FLAGS={hip_flags}",
-        f"-DCMAKE_INSTALL_RPATH={os.pathsep.join(lib_dirs)}",
-        "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
-        f"-DMAYA_GGML_DIR={llama}",
-    ]
-    print(
-        f"  system ROCm {root}, HIP compiler {clang}, host compiler {host}, architectures {hip_archs}",
-        flush=True,
-    )
-    subprocess.run(conf, check=True)
-    targets = ("maya-hy4", "maya-qwen4moe")
-    jobs = str(max(1, min(4, (os.cpu_count() or 4) // 2)))
-    subprocess.run(
-        [cmake, "--build", str(build), "--target", *targets, "-j", jobs], check=True
-    )
-
-    exes = [build / name for name in targets]
-    for exe in exes:
-        if not exe.is_file():
-            sys.exit(f"the build wrote no {exe}")
-    strip = shutil.which("strip")
-    if strip:
-        for exe in exes:
-            subprocess.run([strip, str(exe)], check=False)
-
-    meta = {
-        "backend": "hip",
-        "src": S.source_hash(S.ENGINE_SOURCES),
-        "archs": archs,
-        "rocm": str(root),
-        "gpu_ids": [],
-        "llama": str(llama),
-        "lib_dirs": lib_dirs,
-        "host_compiler": host,
-        "date": time.strftime("%Y-%m-%d %H:%M"),
-        "targets": list(targets),
-    }
-    (build / "MAYA-BUILD.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
-
-    # Without a compiler in the environment the object files are dead weight:
-    # ship the binary and the stamp, as for the CUDA build below.
-    for name in (
-        "CMakeCache.txt",
-        "CMakeFiles",
-        "cmake_install.cmake",
-        "build.ninja",
-        ".ninja_deps",
-        ".ninja_log",
-        "generated",
-        "compile_commands.json",
-    ):
-        path = build / name
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        elif path.exists():
-            path.unlink()
-    print(f"  engines: {', '.join(p.name for p in exes)} (src {meta['src']}, {hip_archs})", flush=True)
-    sys.exit(0)
-if backend != "cuda":
-    sys.exit(f"unknown backend {backend!r}; expected cuda or rocm")
 
 archs = [
     a.strip()
@@ -357,7 +190,6 @@ lib_dirs = [
     if p.is_dir()
 ]
 meta = {
-    "backend": "cuda",
     "src": S.source_hash(S.ENGINE_SOURCES),
     "archs": arch_nums,
     "gpu_ids": [],

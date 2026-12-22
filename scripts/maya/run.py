@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -50,14 +51,12 @@ from common import (
     START_FLAGS,
     config_for,
     configs,
-    configure_backend,
     flag_value,
     has_flag,
     ini_path,
     llama_dir,
     maya_args,
     models_root,
-    normalize_backend,
     package_app_dir,
     prepare_signature,
     prepared_signature,
@@ -95,26 +94,6 @@ def without_args(args: list[str], flags: frozenset[str] | set[str]) -> list[str]
         kept.append(args[i])
         i += 1
     return kept
-
-
-def _override_gfx1150(maya):
-    """Apply the owner-approved gfx1150 override for the current Maya process."""
-    if os.environ.get("MAYA_ALLOW_GFX1150") != "1":
-        return lambda: None
-    real_archs = maya.HIP_ARCHS
-    real_unified = maya.hip_unified_memory
-    maya.HIP_ARCHS = tuple(dict.fromkeys([*real_archs, "gfx1150"]))
-
-    def unified_with_override(g):
-        return g.get("arch") == "gfx1150" or real_unified(g)
-
-    maya.hip_unified_memory = unified_with_override
-
-    def restore():
-        maya.HIP_ARCHS = real_archs
-        maya.hip_unified_memory = real_unified
-
-    return restore
 
 
 def pin_engine_args(config: Path, pairs: list[tuple[str, str | None]]) -> None:
@@ -360,7 +339,7 @@ def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     return folder
 
 
-def prepare(app: Path, args: list[str], selected: str) -> int:
+def prepare(app: Path, args: list[str]) -> int:
     """Run Maya's own setup in this process, with the steps the package already did replaced.
 
     The three replacements are the whole difference to ``maya.py --setup``: no CUDA toolkit is
@@ -379,12 +358,8 @@ def prepare(app: Path, args: list[str], selected: str) -> int:
             f"cannot import Maya's own module from {app}: {exc}", "pixi install -e maya"
         )
 
-    restore_override = _override_gfx1150(maya) if selected == "hip" else lambda: None
-    original_check_pc = maya.check_pc
-    maya.select_build_backend(selected)
-    build = app / ("build-hip" if selected == "hip" else "build")
-    stamp = build / "MAYA-BUILD.json"
-    engines = {name: build / name for name in ("maya-hy4", "maya-qwen4moe")}
+    stamp = app / "build" / "MAYA-BUILD.json"
+    engines = {name: app / "build" / name for name in ("maya-hy4", "maya-qwen4moe")}
 
     def build_step(a, pc, llama, target="maya", **_kwargs):
         """The recipe's engine, verified against the tree Maya is about to use."""
@@ -406,61 +381,22 @@ def prepare(app: Path, args: list[str], selected: str) -> int:
             die(
                 "the package's engine was not built from this app tree "
                 f"({stamp}: src {meta.get('src')}, targets {meta.get('targets')}; tree {src})",
-                f"pixi install -e maya-{'rocm' if selected == 'hip' else 'cuda'}",
+                "pixi install -e maya",
             )
-        if meta.get("backend", "cuda") != selected:
-            die(f"{stamp} is a {meta.get('backend', 'cuda')} build, not {selected}")
-        if selected == "hip":
-            wanted = set(pc.get("archs") or [])
-            if not wanted <= set(meta.get("archs") or []):
-                die(
-                    f"the HIP engine has {meta.get('archs')}, but this profile needs "
-                    f"{sorted(wanted)}",
-                    "rebuild with MAYA_HIP_ARCHITECTURES containing every needed gfx target",
-                )
-            if meta.get("rocm") != pc.get("rocm"):
-                die(
-                    f"the HIP engine uses ROCm {meta.get('rocm')}, not {pc.get('rocm')}",
-                    "rebuild with MAYA_ROCM_PATH set to the system ROCm in use",
-                )
         if not engine.is_file():
-            die(
-                f"{engine} is missing",
-                f"pixi install -e maya-{'rocm' if selected == 'hip' else 'cuda'}",
-            )
-        label = (
-            ", ".join(meta.get("archs") or [])
-            if selected == "hip"
-            else "sm_" + ", sm_".join(map(str, meta.get("archs") or []))
+            die(f"{engine} is missing", "pixi install -e maya")
+        say(
+            f"engine: {engine} (compiled by the package for sm_{', sm_'.join(map(str, meta['archs']))})"
         )
-        say(f"engine: {engine} (compiled by the package for {label})")
         return meta
 
-    def check_pc(a, family="glm", gguf=False, ds4_quant="exl3"):
-        """Maya's PC check without runtime toolkit installation or compilation."""
-        if selected == "hip":
-            # Upstream's HIP check still does all GPU, ROCm and BLAS-kernel probes.
-            # Its final `shutil.which("c++")` question is obsolete here: build_step
-            # above replaces compilation, so satisfy only that presence probe while
-            # delegating every other lookup to the real one.
-            real_which = maya.shutil.which
-
-            def which(name):
-                if name == "c++":
-                    return real_which(name) or "recipe-build-host-compiler"
-                return real_which(name)
-
-            maya.shutil.which = which
-            try:
-                return original_check_pc(a, family, gguf, ds4_quant)
-            finally:
-                maya.shutil.which = real_which
-
+    def check_pc(a, family=""):
+        """Maya's PC check, minus the toolkit and compiler questions it can no longer answer."""
         found = maya.S.gpus() or []
         if not found:
             maya.fail(
                 "no NVIDIA GPU found (nvidia-smi did not answer)",
-                "this is the CUDA environment; use maya-rocm for an AMD GPU",
+                "Maya's CUDA engines need one; the package is CUDA-only",
             )
         gpus = maya.choose_gpus(a, found, maya.MIN_CC, family)
         archs = sorted({int(g["arch"]) for g in gpus})
@@ -505,7 +441,6 @@ def prepare(app: Path, args: list[str], selected: str) -> int:
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     finally:
         sys.argv = saved
-        restore_override()
     return int(code or 0)
 
 
@@ -596,19 +531,6 @@ def main() -> int:
 
     app = package_app_dir()
     pairs = maya_args(rest)
-    requested_backend = flag_value(pairs, "--backend")
-    if has_flag(pairs, "--backend") and requested_backend is None:
-        die("--backend needs cuda or rocm/hip")
-    selected = configure_backend(app)
-    if (
-        requested_backend is not None
-        and normalize_backend(requested_backend) != selected
-    ):
-        die(
-            f"--backend={requested_backend} does not match this environment's "
-            f"{selected} backend; use the matching maya-cuda/maya-rocm task"
-        )
-    pairs = without(pairs, {"--backend"})
     if print_key_wanted is not None:
         return print_key(print_key_wanted, pairs, app)
 
@@ -632,12 +554,9 @@ def main() -> int:
     config = config_for(app, model)
     # the folder is part of the preparation: a different models root (MAYA_MODELS_DIR, a
     # recreated env) leaves the config's --model-dir and the pack paths inside it stale
-    signature_pairs = list(pairs)
-    if selected == "hip":
-        signature_pairs.append(("--backend", "hip"))
-    if folder is not None:
-        signature_pairs.append(("--model-dir", folder.as_posix()))
-    signature = prepare_signature(signature_pairs)
+    signature = prepare_signature(
+        [*pairs, ("--model-dir", folder.as_posix())] if folder is not None else pairs
+    )
     recorded = prepared_signature(model)
     if force_setup:
         why = "forced"
@@ -670,7 +589,7 @@ def main() -> int:
             )
         say(f"Preparing {profile} ({why})")
         args = [
-            f"--backend={selected}",
+            "--backend=cuda",
             "--yes",
             "--plain",
             "--setup",
@@ -681,22 +600,14 @@ def main() -> int:
             *render(without(pairs, {"--no-start"} | CONFIG_FLAGS)),
             *render(prepare_flags),
         ]
-        code = prepare(app, args, selected)
+        code = prepare(app, args)
         if code != 0:
             return code
         record_prepared(model, signature)
         config = config_for(app, model)
         if config is None:
-            # The setup wrote another family's naming: take the newest config for
-            # this backend, never a CUDA config left by another environment.
-            found = [
-                path
-                for path in configs(app)
-                if normalize_backend(
-                    str((read_config(path) or {}).get("backend", "cuda"))
-                )
-                == selected
-            ]
+            # the setup wrote another family's naming: take the newest config it wrote
+            found = configs(app)
             config = found[0] if found else None
         if config is None:
             die("the setup finished but wrote no run config", "see the output above")
@@ -711,93 +622,25 @@ def main() -> int:
     else:
         say(f"Starting {profile} from {config.name}")
 
-    args = [f"--backend={selected}", f"--config={config}", *render(start_flags)]
+    args = [f"--config={config}", *render(start_flags)]
     if port:
         args.append(f"--port={port}")
-    return run(app, args, selected)
+    return run(app, args)
 
 
-def verify_start(app: Path, args: list[str], selected: str) -> None:
-    """Refuse stale or unpackaged engines instead of letting upstream compile them."""
-    config_arg = next((a for a in args if a.startswith("--config=")), None)
-    if config_arg is None:
-        die("no installed config was supplied for startup")
-    config = Path(config_arg.split("=", 1)[1])
+def run(app: Path, args: list[str]) -> int:
+    """Hand over to Maya's own entry point, from the installed tree."""
+    argv = [sys.executable, str(app / "maya.py"), *args]
+    say("> " + " ".join(argv))
+    env = dict(os.environ, MAYA_SH="1")  # see the module docstring
+    # maya.py hands serve/server.py `--open` whenever it finds a display, and a start from a
+    # task is a background service.  The dashboard is served either way.
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
     try:
-        cfg = json.loads(config.read_text(encoding="utf-8-sig"))
-        sys.path.insert(0, str(app))
-        sys.path.insert(0, str(app / "tools"))
-        import maya
-
-        maya.select_build_backend(selected)
-        exe = Path(cfg["exe"])
-        if not exe.is_absolute():
-            exe = app / exe
-        exe = exe.resolve()
-        allowed = {maya.HY4_EXE.resolve(), maya.QWEN4_EXE.resolve()}
-        if exe not in allowed:
-            die(
-                "this package ships only maya-hy4 and maya-qwen4moe; refusing to compile "
-                f"another engine for {exe}",
-                f"pixi install -e maya-{'rocm' if selected == 'hip' else 'cuda'}",
-            )
-        meta = maya.read_json(maya.STAMP) or {}
-        src = maya.S.source_hash(maya.S.ENGINE_SOURCES)
-        if meta.get("src") != src or exe.name not in (meta.get("targets") or []):
-            die(
-                "the packaged engine is stale or does not contain this target",
-                f"pixi install -e maya-{'rocm' if selected == 'hip' else 'cuda'}",
-            )
-        if meta.get("backend", "cuda") != selected:
-            die(
-                f"{maya.STAMP} is a {meta.get('backend', 'cuda')} build, not {selected}"
-            )
-        if not exe.is_file():
-            die(f"the packaged engine is missing: {exe}")
-        if cfg.get("backend") and normalize_backend(str(cfg["backend"])) != selected:
-            die(f"{config} is a {cfg['backend']} config, not {selected}")
-        if cfg.get("mixed_gpus"):
-            die("mixed-GPU starts are not supported by the packaged single-GPU engines")
-    except SystemExit:
-        raise
-    except (ImportError, KeyError, OSError, ValueError) as exc:
-        die(f"cannot verify the installed Maya engine: {exc}")
-
-
-def run(app: Path, args: list[str], selected: str) -> int:
-    """Run Maya in-process so the backend override covers setup and startup."""
-    verify_start(app, args, selected)
-    sys.path.insert(0, str(app))
-    sys.path.insert(0, str(app / "tools"))
-    try:
-        import maya
-    except ImportError as exc:
-        die(f"cannot import Maya's own module from {app}: {exc}")
-    restore_override = _override_gfx1150(maya) if selected == "hip" else lambda: None
-    saved_argv = sys.argv
-    saved_env = {
-        key: os.environ.get(key) for key in ("MAYA_SH", "DISPLAY", "WAYLAND_DISPLAY")
-    }
-    os.environ["MAYA_SH"] = "1"
-    os.environ.pop("DISPLAY", None)
-    os.environ.pop("WAYLAND_DISPLAY", None)
-    sys.argv = [str(app / "maya.py"), *args]
-    say("> " + " ".join(sys.argv))
-    try:
-        code = maya.main()
-    except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+        return subprocess.call(argv, cwd=app.as_posix(), env=env)
     except KeyboardInterrupt:
         return 130
-    finally:
-        sys.argv = saved_argv
-        restore_override()
-        for key, value in saved_env.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-    return int(code or 0)
 
 
 if __name__ == "__main__":
