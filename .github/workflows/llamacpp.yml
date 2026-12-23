@@ -32,7 +32,8 @@ jobs:
           - binary-cpu
           - binary-cuda
           - binary-vulkan
-          - binary-rocm
+          # DISABLED
+          # - binary-rocm
         include:
           - os: ubuntu-24.04-arm
             backend: source-cpu
@@ -50,7 +51,7 @@ jobs:
           # - os: ubuntu-24.04-arm
           #   backend: binary-vulkan
 
-          # AMD publishes ROCm 10 for noble and ubuntu2604 only
+          # AMD doesn't publish ROCm 10 for ubuntu-24.04
           - os: ubuntu-26.04
             backend: source-rocm
 
