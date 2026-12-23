@@ -8,8 +8,8 @@ Host: AMD Gorgon Point / Radeon 890M (`gfx1150`), 32 GiB RAM, ROCm 10, Linux.
 | llama.cpp | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | —               | —           | —         | ✅     |
 | Maya      | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8/q8     | —               | —           | —         | 🔴     |
 | Strata    | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | —               | —           | —         | ✅     |
-| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | —               | —           | —         | ✅     |
-| llama.cpp | Majorana-1         | 1.72 | 5.4 GiB   | 256k q4/q4     | —               | —           | —         | ✅     |
+| llama.cpp | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | FAIL            | —           | —         | ✅     |
+| llama.cpp | Majorana-1         | 1.72 | 5.4 GiB   | 256k q4/q4     | FAIL            | —           | —         | ✅     |
 | llama.cpp | Muse-Glimmer-1.5   | 4.50 | 14 GiB    | 256k q5/q4     | 22 GiB          | 80 tok/s    | 6 tok/s   | ✅     |
 | llama.cpp | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 26 GiB          | 65 tok/s    | 5 tok/s   | ✅     |
 | llama.cpp | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 20 GiB          | 65 tok/s    | 7 tok/s   | ✅     |
