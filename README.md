@@ -107,11 +107,11 @@ pixi install -e strata-cuda      # (optional) compile the engine; strata-rocm on
 pixi r -e strata-cuda strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
 pixi r -e strata-cuda strata-install Inkling    # (optional) prepare Inkling-2-Mini
 pixi r -e strata-cuda strata-install Hy4        # (optional) prepare Hy4-Flash
-pixi r -e strata-cuda strata-install Qwen4-35B  # (optional) prepare Qwen4-35B-A3B
+pixi r -e strata-cuda strata-install Qwen4      # (optional) prepare Qwen4-35B-A3B
 pixi r -e strata-cuda strata-start QFN          # Start server for Qwen3.8-Flash-Next
 pixi r -e strata-cuda strata-start Inkling      # Start server for Inkling-2-Mini
 pixi r -e strata-cuda strata-start Hy4          # Start server for Hy4-Flash
-pixi r -e strata-cuda strata-start Qwen4-35B    # Start server for Qwen4-35B-A3B
+pixi r -e strata-cuda strata-start Qwen4        # Start server for Qwen4-35B-A3B
 pixi r -e strata-cuda strata-restart QFN        # Restart a named model
 pixi r -e strata-cuda strata-stop               # Stops whichever profile is running
 pixi r -e strata-cuda strata-help QFN           # Everything you can put in that profile
@@ -171,7 +171,7 @@ the router started with `pixi r llamacpp-start`.
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
 | Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
 | Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
-| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | 🔴     |
+| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | ✅     |
 | Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 19.5 GiB<sup>3</sup> | 1,690 tok/s         | 60 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
 | Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 20.7 GiB<sup>3</sup> | 4,778 tok/s         | 271 tok/s          | ✅     |

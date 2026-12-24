@@ -316,6 +316,7 @@ update-dprint = { cmd = "dprint config update", description = "Update dprint plu
 lint = { cmd = "lefthook run pre-commit --all-files --force", description = "Run all linters" }
 
 [environments]
+# Inference engines
 llamacpp-source-cpu = ["llamacpp", "llamacpp-source-cpu"]
 llamacpp-source-cuda = ["llamacpp", "llamacpp-source-cuda"]
 llamacpp-source-vulkan = ["llamacpp", "llamacpp-source-vulkan"]
@@ -324,13 +325,11 @@ llamacpp-binary-cpu = ["llamacpp", "llamacpp-binary-cpu"]
 llamacpp-binary-cuda = ["llamacpp", "llamacpp-binary-cuda"]
 llamacpp-binary-rocm = ["llamacpp", "llamacpp-binary-rocm"]
 llamacpp-binary-vulkan = ["llamacpp", "llamacpp-binary-vulkan"]
-strata = { features = ["strata", "strata-cuda"] }
 strata-cuda = { features = ["strata", "strata-cuda"] }
 strata-rocm = { features = ["strata", "strata-rocm"] }
-# Several model profiles share each backend environment, like strata.
-maya = { features = ["maya", "maya-cuda"] }
 maya-cuda = { features = ["maya", "maya-cuda"] }
 maya-rocm = { features = ["maya", "maya-rocm"] }
+# Pi and herdr
 agents = ["pi", "pi-launcher", "sandbox", "git", "git-launcher", "herdr", "pytools"]
 # Reuses the pi/sandbox/git packages, plus the opendesign recipe. Launcher tasks
 # stay agents-only so unqualified pi/git/gh commands do not become ambiguous.
