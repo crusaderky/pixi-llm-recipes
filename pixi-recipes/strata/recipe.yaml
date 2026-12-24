@@ -1,6 +1,6 @@
 context:
   # Strata release to package (the git tag is v${version}).
-  version: "0.2.35"
+  version: "0.2.42"
 
   # The backend is selected through variants.yaml and exposed to consumers as a
   # build flag (cuda is the default for the strata/strata-cuda environments).

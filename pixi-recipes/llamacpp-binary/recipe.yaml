@@ -5,7 +5,7 @@ context:
 
   # Main branch (upstream llama.cpp)
   fork: ggml-org/llama.cpp
-  version: b13608
+  version: b13705
   asset_prefix: llama
   rocm_version: "10.0"
 

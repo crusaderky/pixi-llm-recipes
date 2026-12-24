@@ -1,6 +1,6 @@
 context:
   # Project Maya release to package (the git tag is v${version}).
-  version: "1.2.33"
+  version: "1.2.39"
 
   # The backend is selected through variants.yaml and exposed to consumers as a
   # build flag (cuda is the default for the maya/maya-cuda environments).
