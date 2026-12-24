@@ -1,0 +1,75 @@
+name: strata-maya
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["*"]
+  workflow_dispatch:
+
+# Cancel previous runs of the same branch.
+concurrency:
+  group: strata-maya-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash -l {0}
+
+jobs:
+  build:
+    name: ${{ matrix.recipe }}-${{ matrix.backend }}
+    runs-on: ${{ matrix.os }}
+    # Both Maya engines and the Strata engine/vision programs compile from source
+    # on every cache miss; no GPU or model files are needed.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { recipe: maya, backend: cuda, os: ubuntu-latest, timeout: 180 }
+          - { recipe: maya, backend: rocm, os: ubuntu-26.04, timeout: 360 }
+          - { recipe: strata, backend: cuda, os: ubuntu-latest, timeout: 180 }
+          - { recipe: strata, backend: rocm, os: ubuntu-26.04, timeout: 360 }
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # AMD publishes ROCm 10 for noble and ubuntu2604. These are system packages,
+      # not conda HIP dependencies; the recipes default to /opt/rocm/core-10.0 and
+      # their development host's gfx1150 target.
+      - name: Install system ROCm 10
+        if: matrix.backend == 'rocm'
+        run: |
+          sudo mkdir -p --mode=0755 /etc/apt/keyrings
+          curl -fsSL https://stable.repo.amd.com/rocm/gpg/packages.gpg \
+            | gpg --dearmor | sudo tee /etc/apt/keyrings/amdrocm.gpg > /dev/null
+          printf '%s\n' \
+            'Types: deb' \
+            'URIs: https://stable.repo.amd.com/rocm/core/packages/ubuntu2604/' \
+            'Suites: stable' \
+            'Components: main' \
+            'Architectures: amd64' \
+            'Signed-By: /etc/apt/keyrings/amdrocm.gpg' \
+            | sudo tee /etc/apt/sources.list.d/amdrocm.sources > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            amdrocm-runtime-dev10.0 amdrocm-blas-dev10.0 \
+            amdrocm-hipblas-common-dev10.0 amdrocm-ccl-dev10.0 \
+            amdrocm-core10.0-gfx1150
+
+      # Builds the local path recipe: app tree, pinned llama.cpp commit, engine
+      # binaries and their stamps.
+      - uses: prefix-dev/setup-pixi@v0
+        with:
+          pixi-version: v0.87.0
+          environments: ${{ matrix.recipe }}-${{ matrix.backend }}
+          cache: true
+          locked: true
+
+      # The check verifies the packaged binaries, source hash, stamp and ldd links;
+      # it is a plain task so it can be run locally against either environment.
+      - name: Check the installed ${{ matrix.recipe }} build
+        timeout-minutes: 10
+        run: pixi run -e ${{ matrix.recipe }}-${{ matrix.backend }} ${{ matrix.recipe }}-check

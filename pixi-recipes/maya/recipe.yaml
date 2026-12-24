@@ -1,6 +1,10 @@
 context:
   # Project Maya release to package (the git tag is v${version}).
-  version: "1.2.16"
+  version: "1.2.33"
+
+  # The backend is selected through variants.yaml and exposed to consumers as a
+  # build flag (cuda is the default for the maya/maya-cuda environments).
+  backend: ${{ backend }}
 
   # The llama.cpp commit Maya's setup.py pins (LLAMA_CPP_COMMIT) and builds every
   # engine against. It is a second git source because the recipe compiles both
@@ -11,9 +15,17 @@ context:
 
   # CUDA architectures both engines are compiled for, semicolon- or comma-separated
   # (86 = RTX 30 series, 120 = RTX 50). Another card needs e.g.
-  # `MAYA_CUDA_ARCHITECTURES=89,120 pixi install -e maya`: there is no compiler in
+  # `MAYA_CUDA_ARCHITECTURES=89,120 pixi install -e maya-cuda`: there is no compiler in
   # the environment, so the engines cannot be rebuilt on the machine that runs it.
   cuda_architectures: ${{ env.get("MAYA_CUDA_ARCHITECTURES", default="86") }}
+
+  # System ROCm is deliberate: no conda HIP packages are invented. Override with
+  # MAYA_ROCM_PATH for another system installation.
+  rocm_path: ${{ env.get("MAYA_ROCM_PATH", default="/opt/rocm/core-10.0") }}
+
+  # AMD GPU targets for both engines and Qwen4's separate HIP target list.
+  # gfx1150 matches this project's Radeon 890M host; upstream marks it unvalidated.
+  hip_architectures: ${{ env.get("MAYA_HIP_ARCHITECTURES", default="gfx1150") }}
 
 package:
   name: maya
@@ -30,14 +42,35 @@ source:
 
 build:
   number: 0
+  string: ${{ backend }}_${{ build_number }}
   script:
     file: build.sh
     env:
+      BACKEND: ${{ backend }}
       LLAMA_COMMIT: ${{ llama_cpp_commit }}
       MAYA_CUDA_ARCHITECTURES: ${{ cuda_architectures }}
+      MAYA_HIP_ARCHITECTURES: ${{ hip_architectures }}
+      ROCM_PATH: ${{ rocm_path }}
+  flags:
+    - ${{ backend }}
+  variant:
+    down_prioritize_variant: ${{ 0 if backend == "cuda" else 1 }}
   skip:
     - "not linux"
-    - "linux and aarch64" # the CUDA toolkit is x86-64 only
+    - "linux and aarch64" # CUDA and the supported system ROCm layouts are x86-64 only
+  # The ROCm engines link the host's system ROCm rather than conda packages.
+  # BUILD.json records that absolute library directory for the server as well.
+  dynamic_linking:
+    overlinking_behavior: ignore
+    missing_dso_allowlist:
+      - "**/libamdhip64.so*"
+      - "**/librocblas.so*"
+      - "**/libhipblas.so*"
+      - "**/libhipblaslt.so*"
+      - "**/libamd_comgr.so*"
+      - "**/libhsa-runtime64.so*"
+    rpath_allowlist:
+      - "${{ rocm_path }}/**"
 
 requirements:
   build:
@@ -46,13 +79,17 @@ requirements:
     - ninja
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
-    - cuda-nvcc
-    - cuda-version =13.1
+    - if: backend == "cuda"
+      then:
+        - cuda-nvcc
+        - cuda-version =13.1
   host:
-    - cuda-version =13.1
-    - cuda-cudart-dev
-    - libcublas-dev
-    - libcurand-dev
+    - if: backend == "cuda"
+      then:
+        - cuda-version =13.1
+        - cuda-cudart-dev
+        - libcublas-dev
+        - libcurand-dev
   run:
     # setup.py's PY_PACKAGES, resolved by conda instead of its pip step.
     - python >=3.11
@@ -65,12 +102,14 @@ requirements:
     - pillow
     - psutil
     - jsonschema >=4.18,<5
-    # The CUDA *runtime* only: no toolkit, no compiler, no CMake. 13.1 keeps sm_86
-    # and sm_120 in one toolkit; a Volta/Pascal card would need CUDA 12.x instead.
-    - cuda-version =13.1
-    - cuda-cudart
-    - libcublas
-    - libcurand
+    # CUDA's runtime only: no toolkit, compiler or CMake. ROCm is the host's
+    # system installation and is recorded in MAYA-BUILD.json instead.
+    - if: backend == "cuda"
+      then:
+        - cuda-version =13.1
+        - cuda-cudart
+        - libcublas
+        - libcurand
 
 about:
   homepage: https://github.com/mw00/project-maya
@@ -84,9 +123,8 @@ about:
     card and reading the rest from RAM or the model file, and serves them on 127.0.0.1 with
     OpenAI-, Anthropic- and Responses-compatible APIs.
 
-    Every model family has its own C++/CUDA engine, compiled against llama.cpp at the
-    commit setup.py pins. This package installs the app tree, that llama.cpp source and
-    the Hy4-Flash engine (`maya-hy4`), compiled here for the architectures in
-    `cuda_architectures`. The environment therefore carries no compiler. The model files
-    are not part of the package: they are fetched into the shared Hugging Face cache,
-    where llama-server finds the same blobs.
+    Every model family has its own C++/CUDA or C++/HIP engine, compiled against llama.cpp at
+    the commit setup.py pins. This package installs the app tree, that llama.cpp source and
+    the Hy4-Flash and Qwen4 engines compiled here. Other family engines are not packaged.
+    CUDA uses conda's runtime; ROCm uses the host's system ROCm. The model files are fetched
+    into the shared Hugging Face cache, where llama-server finds the same blobs.

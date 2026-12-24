@@ -31,8 +31,8 @@ Hugging Face pins are **not** ours: `HF_REVISIONS` (`setup.py`) and `PINNED_REVI
 > `prerelease`/`draft` releases are skipped unless the current pin is itself one.
 
 > ⚠ **Rebuild on a version increase only; leave the restart to the user.** Run the engine
-> rebuild (`pixi install -e strata`) only when the new tag is strictly newer than the current
-> pin. Do not run `strata-install`, `strata-start`, `strata-stop`, `strata-restart`, or any
+> rebuild (`pixi install -e strata-cuda`, and `strata-rocm` on a host with system ROCm 10) only when the new
+> tag is strictly newer than the current pin. Do not run `strata-install`, `strata-start`, `strata-stop`, `strata-restart`, or any
 > request against a live server. Report the change and let the user prepare and restart Strata.
 
 > ⚠ **`llama_cpp_commit` is upstream's own value, copied verbatim.** Not a commit of your
@@ -81,7 +81,7 @@ stay in the recipe's run list so `ensure_build_tools()` finds the binaries).
 
 Also diff the app tree `build.sh` copies against what `setup.py` and `serve/server.py` import at
 module level. Both import the stdlib-only `strata_control/` package, so an app tree without it
-cannot even be loaded: `pixi install -e strata` succeeds, `import setup` does not, and every
+cannot even be loaded: `pixi install -e strata-cuda` succeeds, `import setup` does not, and every
 start fails. That is a Phase 3 edit to `build.sh`, not a pin.
 
 ## Phase 3 — edit the recipe
@@ -95,11 +95,18 @@ Run the rebuild only when `version:` actually increased:
 
 ```bash
 pixi lock
-pixi install -e strata              # ~5-9 min: compiles the engine + image encoder for the new sources
+pixi install -e strata-cuda         # ~5-9 min: compiles the engine + image encoder for the new sources
+# and, on a host with system ROCm 10:
+pixi install -e strata-rocm
 ```
 
-If nothing moved, skip the rebuild and say so. `pixi install -e strata` **is safe from the
-bwrap sandbox**, unlike `-e agents`: no host file is bind-mounted over the strata prefix. The
+After the rebuild, verify each rebuilt environment with `pixi r -e strata-cuda strata-check`
+(and `pixi r -e strata-rocm strata-check` on ROCm hosts): it checks the main engine, vision
+readers, Qwen4 `q4_lite` shape engine component, source hashes, stamps and dynamic links. A
+failing check is a real build/interface break to report.
+
+If nothing moved, skip the rebuild and say so. `pixi install -e strata-cuda` (and `strata-rocm` on ROCm hosts) **is safe
+from the bwrap sandbox**, unlike `-e agents`: no host file is bind-mounted over the strata prefix. The
 compile is the slow part; it does not touch the pack, the model, or the running server.
 
 Do not run `strata-install`, `strata-start`, `strata-restart`, `strata-stop`, or any request
@@ -111,7 +118,7 @@ here.
 ## Phase 5 — interface checklist
 
 `build.sh` and `scripts/strata/run.py` call into upstream's `setup.py` and tools **by name**.
-After `pixi install -e strata`, anything printed below is a real break:
+After `pixi install -e strata-cuda` (and `strata-rocm`), anything printed below is a real break:
 
 ```bash
 APP=.pixi/envs/strata/opt/strata
@@ -169,8 +176,12 @@ EOF
 ```
 
 `engine/strata` and `engine/strata-vision` must exist and be executable; `scripts/strata/run.py`
-depends on setup.py's `EXE`/`VEXE` names matching what `build.sh` copied. `engine/strata --version`
-prints the engine package number, which is not the app version.
+depends on setup.py's `EXE`/`VEXE` names matching what `build.sh` copied. The Qwen4 `q4_lite`
+shape engine component must be installed under
+`.pixi/envs/strata-<backend>/.local/share/strata/components/shapes/q4_lite/engine/` with a
+valid `engine-component.json`, `strata --geometry` printing `q4_lite`, and its `strata-vision`
+reader (the recipe builds it for CUDA and ROCm; `strata-check` verifies it). `engine/strata
+--version` prints the engine package number, which is not the app version.
 
 `engine/libstrata_kq.so` is **not** expected: since 0.2.14 the CUDA prompt path runs on Strata's
 own fused kernels, `STRATA_MMQ` defaults OFF, and `strata_kq` is built only inside the MMQ branch.
@@ -184,6 +195,7 @@ Check the engine log says `prompt kernels: … on the fused kernels` instead of 
 - llama_cpp_commit: <old> → <new>   (from the tag's setup.py LLAMA_CPP_COMMIT)
 - requirements.run: <added, or "unchanged">
 - engine rebuilt for sm_86; STRATA_CUDA_ARCHITECTURES untouched
+- strata-check: passed for cuda (and rocm) | failed <detail>
 - interface touch points: all present | MISSING <list>
 - restart: not done — user restarts Strata
 - handoff: "Strata changed to <version>; the engine was rebuilt. I did not restart it — restart Strata yourself when ready."

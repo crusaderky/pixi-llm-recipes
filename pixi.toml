@@ -187,16 +187,30 @@ git = "git"
 gh = "gh"
 
 [feature.strata]
-# The engine is C++/CUDA compiled by the recipe at install time: x86-64 Linux only.
+# The engine is C++/CUDA or C++/HIP compiled by the recipe at install time:
+# x86-64 Linux only.
 platforms = ["linux-64-glibc234"]
 
 [feature.strata.dependencies]
-strata = { path = "pixi-recipes/strata" }
 # scripts/strata/run.py replaces setup.py's downloader with huggingface_hub and
 # hands setup.py a folder of symlinks (--gguf-dir) into ~/.cache/huggingface/hub.
 huggingface_hub = "*"
 # scripts/strata/start.sh polls Strata's /health with it
 curl = "*"
+
+[feature.strata-cuda]
+platforms = ["linux-64-glibc234"]
+[feature.strata-cuda.dependencies]
+strata = { path = "pixi-recipes/strata", flags = ["cuda"] }
+[feature.strata-cuda.activation.env]
+STRATA_BACKEND = "cuda"
+
+[feature.strata-rocm]
+platforms = ["linux-64-glibc234"]
+[feature.strata-rocm.dependencies]
+strata = { path = "pixi-recipes/strata", flags = ["rocm"] }
+[feature.strata-rocm.activation.env]
+STRATA_BACKEND = "hip"
 
 [feature.strata.tasks]
 # Disable CPU help for prefill of short prompts (up to 5632 tokens); it is
@@ -206,20 +220,37 @@ strata-stop = "bash scripts/strata/stop.sh"
 strata-restart = { cmd = "bash scripts/strata/restart.sh", env = { STRATA_PREFILL_CPU_SHARE = "0" } }
 strata-install = "bash scripts/strata/install.sh"
 strata-help = "python scripts/strata/help.py"
+# Verifies the recipe-built engine, vision reader, stamps and dynamic links.
+strata-check = "python scripts/strata/check.py"
 
-# One CUDA/C++ engine per model family; the recipe compiles the one this project
-# deploys (Hy4-Flash's `maya-hy4`), so the environment carries no compiler. CUDA
-# is the only backend packaged.
+# One C++/CUDA or C++/HIP engine per model family; the recipe compiles the ones
+# this project deploys (Hy4-Flash's `maya-hy4` and Qwen4's `maya-qwen4moe`), so
+# the environment carries no compiler.
 [feature.maya]
 platforms = ["linux-64-glibc234"]
 
 [feature.maya.dependencies]
-maya = { path = "pixi-recipes/maya" }
 # scripts/maya/run.py fetches a profile's files into ~/.cache/huggingface/hub and
 # links them where Maya expects them.
 huggingface_hub = "*"
 # scripts/maya/start.sh polls Maya's /health with it
 curl = "*"
+
+[feature.maya-cuda]
+platforms = ["linux-64-glibc234"]
+[feature.maya-cuda.dependencies]
+maya = { path = "pixi-recipes/maya", flags = ["cuda"] }
+[feature.maya-cuda.activation.env]
+MAYA_BACKEND = "cuda"
+
+[feature.maya-rocm]
+platforms = ["linux-64-glibc234"]
+[feature.maya-rocm.dependencies]
+maya = { path = "pixi-recipes/maya", flags = ["rocm"] }
+[feature.maya-rocm.activation.env]
+MAYA_BACKEND = "hip"
+# Explicit owner override for this host's Radeon 890M; upstream only validates gfx1151.
+MAYA_ALLOW_GFX1150 = "1"
 
 [feature.maya.tasks]
 # MAYA_UPDATE_CHECK=0: the dashboard's Update button would git-pull into the cache
@@ -229,6 +260,8 @@ maya-stop = "bash scripts/maya/stop.sh"
 maya-restart = { cmd = "bash scripts/maya/restart.sh", env = { MAYA_UPDATE_CHECK = "0" } }
 maya-install = { cmd = "bash scripts/maya/install.sh", env = { MAYA_UPDATE_CHECK = "0" } }
 maya-help = "python scripts/maya/help.py"
+# Verifies the recipe-built engines, their stamp and their dynamic links.
+maya-check = "python scripts/maya/check.py"
 
 [feature.pytools.dependencies]
 python = "=3.14"
@@ -283,6 +316,7 @@ update-dprint = { cmd = "dprint config update", description = "Update dprint plu
 lint = { cmd = "lefthook run pre-commit --all-files --force", description = "Run all linters" }
 
 [environments]
+# Inference engines
 llamacpp-source-cpu = ["llamacpp", "llamacpp-source-cpu"]
 llamacpp-source-cuda = ["llamacpp", "llamacpp-source-cuda"]
 llamacpp-source-vulkan = ["llamacpp", "llamacpp-source-vulkan"]
@@ -291,9 +325,11 @@ llamacpp-binary-cpu = ["llamacpp", "llamacpp-binary-cpu"]
 llamacpp-binary-cuda = ["llamacpp", "llamacpp-binary-cuda"]
 llamacpp-binary-rocm = ["llamacpp", "llamacpp-binary-rocm"]
 llamacpp-binary-vulkan = ["llamacpp", "llamacpp-binary-vulkan"]
-strata = { features = ["strata"] }
-# Several model profiles share this environment, like strata.
-maya = { features = ["maya"] }
+strata-cuda = { features = ["strata", "strata-cuda"] }
+strata-rocm = { features = ["strata", "strata-rocm"] }
+maya-cuda = { features = ["maya", "maya-cuda"] }
+maya-rocm = { features = ["maya", "maya-rocm"] }
+# Pi and herdr
 agents = ["pi", "pi-launcher", "sandbox", "git", "git-launcher", "herdr", "pytools"]
 # Reuses the pi/sandbox/git packages, plus the opendesign recipe. Launcher tasks
 # stay agents-only so unqualified pi/git/gh commands do not become ambiguous.
