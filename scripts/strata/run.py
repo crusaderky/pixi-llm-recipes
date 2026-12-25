@@ -19,7 +19,9 @@ setup.py assumes a plain ``./setup.sh`` checkout. What this replaces:
   ever rebuilds the layer. ``keep-mtp-inputs`` in strata.ini keeps them.
 * **The DFlash2 drafter.** setup.py leaves it to ``strata drafting fetch``, a subcommand of a
   CLI this recipe does not package, so ``drafter = dflash2`` prepared a model with no drafter.
-  It is fetched here, on ``strata-install`` and on a start.
+  It is fetched here, on ``strata-install`` and on a start. Muse-Glimmer 1.5 instead names its
+  DFlash-2 GGUF with ``--mtp on`` and expects it beside the model in ``--gguf-dir``, so its
+  drafter and mmproj are symlinked there from the Hub cache too.
 * **The compile.** The recipe compiles the engine and the runtime env carries no compiler,
   so ``install_build_tools`` fails instead of reaching setup.py's sudo prompt.
 
@@ -67,6 +69,7 @@ from common import (
     family_table,
     flag_name,
     flag_value,
+    glimmer_component,
     has_flag,
     ini_path,
     load_setup,
@@ -332,6 +335,21 @@ def cached_blob(repo: str, revision: str, path: str) -> str | None:
     return target.name if target is not None else None
 
 
+def glimmer_links(setup: ModuleType, model: str, vision: str) -> list[tuple[str, str]]:
+    """(Hub URL, link name) for a Muse-Glimmer GGUF and its pinned companions.
+
+    ``install_glimmer`` runs with ``--gguf-dir``, so it never downloads the DFlash-2
+    drafter or the ViT mmproj itself: they have to sit beside the model GGUF in the
+    symlink folder, from the same pinned Hub revisions setup.py would have used.
+    """
+    infos = setup.glimmer_family
+    names = [infos.build_file(model)]
+    if vision not in ("no", "none", "off"):
+        names.append(infos.MMPROJ_FILE)
+    names.append(infos.DFLASH_FILE)
+    return [(infos.urls_for(name)[0], name) for name in names]
+
+
 def qwen4_gguf_links(
     setup: ModuleType, model: str, vision: str
 ) -> list[tuple[str, str]]:
@@ -369,6 +387,8 @@ def gguf_links(
     """(URL, link name) of the files setup.py reads from --gguf-dir."""
     if qwen4_gguf_build(setup, family, model):
         return qwen4_gguf_links(setup, model, vision)
+    if family in getattr(setup, "GLIMMER_FAMILIES", {}):
+        return glimmer_links(setup, model, vision)
     return [
         (url, url.rsplit("/", 1)[-1])
         for url in model_files(setup, family, model, vision)
@@ -737,6 +757,7 @@ def main() -> int:
             f"{selected} backend; use the matching strata-cuda/strata-rocm task"
         )
     q4_lite_component(root, selected)
+    glimmer_component(root, selected)
     pairs = without(pairs, WRAPPER_FLAGS | {"--backend"})
     if has_flag(pairs, "--build"):
         sys.exit(
@@ -768,6 +789,7 @@ def main() -> int:
     inkling = family in getattr(setup, "INKLING_FAMILIES", {})
     hy4 = family in getattr(setup, "HY4_FAMILIES", {})
     ling = family in getattr(setup, "LING32_FAMILIES", {})
+    glimmer = family in getattr(setup, "GLIMMER_FAMILIES", {})
     native = native_family(setup, family, model) is not None
     tag = (fam["tag"] + model).lower()
     # setup.py writes its run configs in ROOT, which since 0.2.16 is the packaged terminal/
@@ -791,7 +813,7 @@ def main() -> int:
     drafter = flag_value(pairs, "--drafter")
     if inkling and drafter:
         pairs = without(pairs, {"--drafter"})
-    elif (hy4 or ling) and drafter:
+    elif (hy4 or ling or glimmer) and drafter:
         pairs = without(pairs, {"--drafter"})
         drafter = None
     # Their setup paths ignore --kv (and Inkling's --kv-offload) too: their engines read
@@ -885,7 +907,9 @@ def main() -> int:
     # to the config itself -- before the `--no-start` return as well, so an install leaves a
     # config that already agrees.
     ctx = flag_value(pairs, "--context")
-    if ctx and pin_context(config, ctx, "--ctx" if ling else "--max-context"):
+    if ctx and pin_context(
+        config, ctx, "--ctx" if (ling or glimmer) else "--max-context"
+    ):
         setup.ok(f"context: {ctx} tokens ({config.name})")
 
     if inkling and kv and pin_kv(config, kv.lower()):

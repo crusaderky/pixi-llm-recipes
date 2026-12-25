@@ -61,8 +61,8 @@ cuda_archs = ";".join(archs)
 backend = os.environ["BACKEND"]
 
 
-def install_q4_lite(program, vision_cpu, vision_gpu, backend_name, layer_archs, lib_dirs):
-    """Install the Qwen4 (q4_lite geometry) shape engine binaries in the prefix.
+def install_shape_engine(shape, program, backend_name, layer_archs, lib_dirs, vision_cpu=None, vision_gpu=None):
+    """Install a shape engine's binaries in the prefix.
 
     scripts/strata writes engine-component.json at run time: rattler-build patches
     the ELF RPATHs after this script, so hashes recorded here would be stale.
@@ -75,14 +75,15 @@ def install_q4_lite(program, vision_cpu, vision_gpu, backend_name, layer_archs, 
         / "strata"
         / "components"
         / "shapes"
-        / "q4_lite"
+        / shape
         / "engine"
         / f"{version}-linux-x86_64-{backend_name}"
     )
     shutil.rmtree(comp, ignore_errors=True)
     comp.mkdir(parents=True)
-    shutil.copy2(program, comp / setup.EXE)
-    shutil.copy2(vision_cpu, comp / setup.VEXE)
+    shutil.copy2(program, comp / ("strata-glimmer" if shape == "glimmer" else setup.EXE))
+    if vision_cpu is not None:
+        shutil.copy2(vision_cpu, comp / setup.VEXE)
     if vision_gpu is not None and vision_gpu.is_file():
         shutil.copy2(vision_gpu, comp / setup.HVEXE)
     manifest_archs = (
@@ -92,7 +93,7 @@ def install_q4_lite(program, vision_cpu, vision_gpu, backend_name, layer_archs, 
     )
     build_meta = {
         "source": "local",
-        "shape": "q4_lite",
+        "shape": shape,
         "backend": backend_name,
         "version": version,
         "archs": manifest_archs,
@@ -101,7 +102,14 @@ def install_q4_lite(program, vision_cpu, vision_gpu, backend_name, layer_archs, 
     (comp / "BUILD.json").write_text(
         json.dumps(build_meta, indent=1) + "\n", encoding="utf-8"
     )
-    print(f"  q4_lite shape engine binaries: {comp}", flush=True)
+    print(f"  {shape} shape engine binaries: {comp}", flush=True)
+    return comp
+
+
+def install_q4_lite(program, vision_cpu, vision_gpu, backend_name, layer_archs, lib_dirs):
+    return install_shape_engine(
+        "q4_lite", program, backend_name, layer_archs, lib_dirs, vision_cpu, vision_gpu
+    )
 
 
 if backend == "rocm":
@@ -312,6 +320,34 @@ if backend == "rocm":
         lib_dirs,
     )
 
+    # The signed feed has no Linux gfx1150 HIP package for Muse-Glimmer 1.5
+    # (its HIP builds cover gfx1151, gfx103x, gfx110x and gfx120x only), so
+    # compile its cleanroom HIP engine against the same system ROCm. Its
+    # drafter, mmproj and GGUF come from the shared Hub cache at run time.
+    # The parent engine CMakeLists only allows STRATA_BUILD_GLIMMER for CUDA,
+    # so build the glimmer tree standalone for HIP.
+    setup.cmake_build(
+        setup.engine_src() / "src" / "glimmer",
+        setup.ROOT / "build-hip-glimmer",
+        "strata-glimmer",
+        [
+            "-DSTRATA_ENABLE_HIP=ON",
+            "-DSTRATA_ENABLE_CUDA=OFF",
+            "-DSTRATA_BUILD_TESTS=OFF",
+            "-DCMAKE_HIP_ARCHITECTURES=" + ";".join(archs),
+            *common,
+        ],
+        None,
+        "",
+    )
+    install_shape_engine(
+        "glimmer",
+        setup.ROOT / "build-hip-glimmer" / "strata-glimmer",
+        "hip",
+        archs,
+        lib_dirs,
+    )
+
     meta = {
         "source": "local-hip",
         "backend": "hip",
@@ -473,6 +509,7 @@ PYEOF
 rm -rf "${APPDIR}/terminal/build" "${APPDIR}/terminal/build-vision" \
     "${APPDIR}/terminal/build-hip" "${APPDIR}/terminal/build-vision-hip" \
     "${APPDIR}/terminal/build-q4-lite" "${APPDIR}/terminal/build-hip-q4-lite" \
+    "${APPDIR}/terminal/build-hip-glimmer" \
     "${APPDIR}/terminal/tests" "${APPDIR}/terminal/bench" "${APPDIR}/terminal/ref" \
     "${APPDIR}/engine/tests" "${APPDIR}/engine/bench" "${APPDIR}/engine/spark" \
     "${APPDIR}/engine/metal" "${APPDIR}/engine/sycl"
@@ -486,6 +523,7 @@ fi
 
 rm -rf "${SETUP_DIR}/build" "${SETUP_DIR}/build-vision" \
     "${SETUP_DIR}/build-hip" "${SETUP_DIR}/build-vision-hip" \
-    "${SETUP_DIR}/build-q4-lite" "${SETUP_DIR}/build-hip-q4-lite"
+    "${SETUP_DIR}/build-q4-lite" "${SETUP_DIR}/build-hip-q4-lite" \
+    "${SETUP_DIR}/build-hip-glimmer"
 
 echo "strata installed to ${APPDIR}"

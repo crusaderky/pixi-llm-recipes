@@ -253,6 +253,83 @@ def q4_lite_component(app: Path, selected: str) -> Path | None:
         "features": features,
         "signature": None,
     }
+    return _write_component_manifest(comp, manifest)
+
+
+def glimmer_component(app: Path, selected: str) -> Path | None:
+    """Write the Muse-Glimmer shape engine manifest from its installed component binaries.
+
+    The signed feed has no Linux gfx1150 HIP `strata-glimmer` package, so the
+    recipe compiles it against the same system ROCm as the main engine. Like
+    q4_lite, the manifest is written at run time because rattler-build patches
+    the ELF RPATHs after the build script finishes.
+    """
+    engine = app / "terminal" / "engine"
+    if not engine.is_dir():
+        engine = app / "engine"
+    try:
+        version = str(
+            json.loads((engine / "BUILD.json").read_text(encoding="utf-8")).get(
+                "version"
+            )
+            or ""
+        )
+    except (OSError, ValueError):
+        return None
+    if not version:
+        return None
+    prefix = Path(os.environ.get("CONDA_PREFIX") or app.parents[1])
+    comp = (
+        prefix
+        / ".local"
+        / "share"
+        / "strata"
+        / "components"
+        / "shapes"
+        / "glimmer"
+        / "engine"
+        / f"{version}-linux-x86_64-{selected}"
+    )
+    try:
+        stamp = json.loads((comp / "BUILD.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not (comp / "strata-glimmer").is_file():
+        return None
+    files = []
+    for name in ("strata-glimmer", "BUILD.json"):
+        path = comp / name
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        files.append(
+            {
+                "path": name,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "bytes": len(data),
+            }
+        )
+    manifest = {
+        "schema_version": 2,
+        "id": "strata-glimmer",
+        "name": "strata-glimmer",
+        "shape": "glimmer",
+        "version": str(stamp.get("version") or "0.1.94"),
+        "platform": "linux-x86_64",
+        "backend": selected,
+        "archs": [str(a) for a in (stamp.get("archs") or [])],
+        "min_driver": {},
+        "build_id": "recipe-" + str(stamp.get("src") or "local"),
+        "entrypoint": "strata-glimmer",
+        "files": files,
+        "features": [],
+        "signature": None,
+    }
+    return _write_component_manifest(comp, manifest)
+
+
+def _write_component_manifest(comp: Path, manifest: dict) -> Path | None:
+    """Write a shape engine's manifest only when its contents changed."""
     text = json.dumps(manifest, indent=1) + "\n"
     path = comp / "engine-component.json"
     try:
@@ -613,6 +690,9 @@ def family_table(setup: ModuleType) -> dict:
         **(getattr(setup, "INKLING_FAMILIES", None) or {}),
         **(getattr(setup, "LING32_FAMILIES", None) or {}),
         **(getattr(setup, "QWEN4_FAMILIES", None) or {}),
+        **(getattr(setup, "NEMOCHONK_FAMILIES", None) or {}),
+        **(getattr(setup, "GLIMMER_FAMILIES", None) or {}),
+        **(getattr(setup, "DSV41_FAMILIES", None) or {}),
     }
 
 

@@ -169,19 +169,20 @@ the router started with `pixi r llamacpp-start`.
 
 | Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8/q8     | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
-| Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8/int8 | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
-| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5/q5     | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | ✅     |
-| Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8/int8 | 19.5 GiB<sup>3</sup> | 1,690 tok/s         | 60 tok/s           | ✅     |
+| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8        | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
+| Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8      | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
+| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5        | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | ✅     |
+| Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8      | 19.5 GiB<sup>3</sup> | 1,690 tok/s         | 60 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
-| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8/int8   | 20.7 GiB<sup>3</sup> | 4,778 tok/s         | 271 tok/s          | ✅     |
+| Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8        | 20.7 GiB<sup>3</sup> | 4,778 tok/s         | 271 tok/s          | ✅     |
 | llama.cpp             | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 256k q5/q4     | 20.5 GiB<sup>3</sup> | 1,125 tok/s         | 123 tok/s          | ✅     |
-| Maya                  | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8/q8     | 18.8 GiB<sup>3</sup> | 191 tok/s           | 84 tok/s           | 🔴     |
+| Maya                  | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8        | 18.8 GiB<sup>3</sup> | 191 tok/s           | 84 tok/s           | 🔴     |
 | Strata                | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
-| llama.cpp             | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4/q4     | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
-| llama.cpp             | Majorana-1         | 1.72 | 5.4 GiB   | 256k q4/q4     | 10.9 GiB             | 1,319 tok/s         | 77 tok/s           | ✅     |
+| llama.cpp             | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4        | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
+| llama.cpp             | Majorana-1         | 1.72 | 5.4 GiB   | 256k q4        | 10.9 GiB             | 1,319 tok/s         | 77 tok/s           | ✅     |
+| Strata                | Muse-Glimmer-1.5   | 4.50 | 19 GiB    | 256k q8        | —                    | —                   | —                  | ✅     |
 | llama.cpp             | Muse-Glimmer-1.5   | 4.50 | 14 GiB    | 256k q5/q4     | —                    | —                   | —                  | ✅     |
-| llama.cpp             | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5/q5     | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
+| llama.cpp             | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5        | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
 | llama.cpp             | Ternary-Bonsai-2.5 | 2.31 | 7.4 GiB   | 256k q5/q4     | 16.5 GiB             | 1,300 tok/s         | 90 tok/s           | ✅     |
 | llama.cpp             | MiniCPM5-15B-A2.5B | 4.86 | 8.5 GiB   | 512k q5/q4     | 18.1 GiB             | 5,631 tok/s         | 170 tok/s          | 🔴     |
 | llama.cpp             | LFM3-1.7B          | 6.56 | 1.5 GiB   | 256k q8/q5     | 3.8 GiB              | 16,048 tok/s        | 239 tok/s          | 🔴     |

@@ -67,6 +67,7 @@ TOKENIZERS = (
     ("hy4-flash", "tencent/Hy4-flash"),
     ("inkling-2-mini", "thinkingmachines/Inkling-2-Mini"),
     ("qwen4-35b-a3b", qwen4_tokenizer),
+    ("glimmer", "meta-models/Muse-Glimmer-1.5-30B"),
 )
 
 
