@@ -797,9 +797,9 @@ def resolve_model_name(pairs: Sequence[Pair]) -> str | None:
         ),
         None,
     )
-    if not fam:
-        return None
-    return f"{fam.get('name', family)}-{model.lower()}"
+    # A profile newer than the installed setup.py (or an unknown family) still gets
+    # the same `<family>-<model>` id the upstream table would produce.
+    return f"{(fam or {}).get('name', family)}-{model.lower()}"
 
 
 def write_config(config: Path, cfg: dict) -> None:
