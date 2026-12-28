@@ -1,10 +1,10 @@
 context:
-  version: "1.18.0"
+  version: "2.0.0"
   # Linux aarch64 has no prebuilt upstream (only x86_64-unknown-linux-musl), so
   # this recipe is gated to linux-64 + win-64 in pixi.toml.
-  sha256_linux_x86_64: d87efee98e07f65daf3162d30c8cc5a5efeb6a8c992b7a9933a7cf5367e33186
+  sha256_linux_x86_64: 19c7b7e54de3576a1eb632e06b90717c78193bebca156977845989f219c58d13
   # From the SHA256SUMS asset shipped on every release. Do not hand compute.
-  sha256_win_64: 213ca1f476a6c49f33b7aeafc92ef9bdad02028c0b2a862625d5c8676f0e4eb1
+  sha256_win_64: 35ac2614d5e07b43f0f52452fcec548c94c97a569047c4400a4f6a1cbf15c807
 
 package:
   name: herdr-file-viewer
@@ -31,7 +31,7 @@ requirements:
     - curl
 
 about:
-  homepage: https://github.com/smarzban/herdr-file-viewer
-  repository: https://github.com/smarzban/herdr-file-viewer
+  homepage: https://github.com/smarzban/file-viewer
+  repository: https://github.com/smarzban/file-viewer
   license: MIT
   summary: A git-aware, read-only file viewer that lives in a herdr pane

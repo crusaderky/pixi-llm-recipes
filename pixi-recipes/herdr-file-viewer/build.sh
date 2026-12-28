@@ -15,25 +15,25 @@ case "$ARCH" in
     *) echo "herdr-file-viewer: no prebuilt binary for Linux/${ARCH} (only x86_64)." >&2; exit 1 ;;
 esac
 
-REPO="smarzban/herdr-file-viewer"
+REPO="smarzban/file-viewer"
 RELEASE="https://github.com/${REPO}/releases/download/v${VERSION}"
 RAW="https://raw.githubusercontent.com/${REPO}/v${VERSION}"
 
 ROOT="${PREFIX}/home/.config/herdr/plugins/herdr-file-viewer"
 mkdir -p "${ROOT}/scripts" "${ROOT}/target/release"
 
-ASSET="herdr-file-viewer-${TRIPLE}"
+ASSET="file-viewer-${TRIPLE}"
 echo "Downloading ${RELEASE}/${ASSET}"
-curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "${RELEASE}/${ASSET}" -o "${ROOT}/target/release/herdr-file-viewer"
+curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 "${RELEASE}/${ASSET}" -o "${ROOT}/target/release/file-viewer"
 echo "Verifying sha256..."
-echo "${SHA256_LINUX_X86_64}  ${ROOT}/target/release/herdr-file-viewer" | sha256sum -c - --strict
-chmod +x "${ROOT}/target/release/herdr-file-viewer"
+echo "${SHA256_LINUX_X86_64}  ${ROOT}/target/release/file-viewer" | sha256sum -c - --strict
+chmod +x "${ROOT}/target/release/file-viewer"
 
 # Manifest, launcher scripts and example config from the tagged source.
 curl -fsSL "${RAW}/herdr-plugin.toml"      -o "${ROOT}/herdr-plugin.toml"
 curl -fsSL "${RAW}/config.example.toml"   -o "${ROOT}/config.example.toml"
-for s in fetch-or-build.sh open-file-viewer.sh open-file-viewer-tab.sh install-renderers.sh \
-         fetch-or-build.ps1 open-file-viewer.ps1 open-file-viewer-tab.ps1; do
+for s in fetch-or-build.sh open-file-viewer.sh open-file-viewer-tab.sh open-file-viewer-at.sh \
+         install-renderers.sh fetch-or-build.ps1 open-file-viewer.ps1 open-file-viewer-tab.ps1; do
     curl -fsSL "${RAW}/scripts/${s}" -o "${ROOT}/scripts/${s}"
 done
 
@@ -42,9 +42,9 @@ done
 cat > "${ROOT}/entry.json" <<EOF
 {
   "plugin_id": "herdr-file-viewer",
-  "name": "herdr-file-viewer",
+  "name": "file-viewer",
   "version": "${VERSION}",
-  "min_herdr_version": "0.7.0",
+  "min_herdr_version": "0.7.5",
   "description": "A git-aware, read-only file viewer: a keyboard-driven TUI in a herdr split pane."
 }
 EOF
