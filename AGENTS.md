@@ -5,7 +5,7 @@
 A [pixi](https://pixi.sh/) workspace that:
 
 1. Builds llama.cpp as a conda package (pixi-build / rattler-build), from source or from upstream release binaries, for cpu, cuda, vulkan and rocm.
-2. Packages the Pi coding agent's plugins and home dir, [herdr](https://herdr.dev) and its file-viewer plugin.
+2. Packages the Pi coding agent's plugins and home dir and [herdr](https://herdr.dev).
 3. Runs Pi in a bubblewrap sandbox against a local llama-server.
 4. Benchmarks throughput (`llama-benchy`), long-context recall (`sample-data/context-bench/`) and model/KV-cache quantization quality (`scripts/perplexity*.py`).
 5. Sizes weights and KV cache from GGUF headers without downloading the weights (`scripts/gguf-meta-extract.py`).
@@ -35,9 +35,8 @@ scripts/
   bwrap-pi.sh pi-unsafe.sh run-herdr.sh
   opendesign-bwrap.sh opendesign-unsafe.sh opendesign-help.sh
   smoke-opendesign.sh smoke-opendesign-sandbox.sh
-  inject-pi-extensions.sh inject-herdr-file-viewer.sh
-  install-bin.sh uninstall-bin.sh install-{apparmor,clipboard,file-viewer-renderers,
-    git,memlock,oomd}.sh
+  inject-pi-extensions.sh
+  install-bin.sh uninstall-bin.sh install-{apparmor,clipboard,git,memlock,oomd}.sh
   git-guards/                # git/gh PATH wrappers + hook farm
   install/{pi,opendesign,herdr,gh,herdr.desktop,herdr.png}
   gguf_common.py kv_cache_common.py perplexity_common.py   # shared, stdlib-only
@@ -48,7 +47,7 @@ pixi-recipes/
   strata/              recipe.yaml build.sh   # app + engine + image encoder
   maya/                recipe.yaml build.sh   # app tree + pinned llama.cpp source
   opendesign/          recipe.yaml build.sh   # daemon + static web UI
-  pi-extensions/ pi-home/ herdr/ herdr-file-viewer/
+  pi-extensions/ pi-home/ herdr/
 ```
 
 ## Features & Environments (`pixi.toml`)
@@ -60,7 +59,7 @@ pixi-recipes/
 | `pi`                                              | `pi-coding-agent`, `pi-extensions`, `pi-home`                                           | —                                                                                                                                                                                                 |
 | `pi-launcher`                                     | no packages; keeps Pi launchers out of `design`                                         | `pi`, `pi-unsafe`, `pi-export` (Linux)                                                                                                                                                            |
 | `sandbox`                                         | `bubblewrap` (Linux only)                                                               | —                                                                                                                                                                                                 |
-| `herdr`                                           | `herdr`, `herdr-file-viewer` (linux-64 + win-64)                                        | `herdr`                                                                                                                                                                                           |
+| `herdr`                                           | `herdr`                                                                                 | `herdr`                                                                                                                                                                                           |
 | `git`                                             | `git`, `gh`                                                                             | —                                                                                                                                                                                                 |
 | `git-launcher`                                    | no packages; keeps Git launchers out of `design`                                        | `git`, `gh`                                                                                                                                                                                       |
 | `opendesign`                                      | the `opendesign` recipe (linux-64 only)                                                 | `opendesign`, `opendesign-unsafe`, `opendesign-help`                                                                                                                                              |
@@ -75,7 +74,7 @@ Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `strata-c
 
 Ports: llama-server 9931, Strata 8082 (`strata.ini`), Maya 8086 (`maya.ini`).
 
-Root tasks present everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux install tasks: `install-apparmor`, `install-bin`, `install-clipboard`, `install-file-viewer-renderers`, `install-git`, `install-memlock`, `install-oomd`, `install` (all seven), `uninstall`. `llamacpp`, `strata` and `maya` tasks live in several backend environments, so pass `-e <env>` or answer pixi's prompt.
+Root tasks present everywhere: `llamacpp-stop`, `llamacpp-restart`. Linux install tasks: `install-apparmor`, `install-bin`, `install-clipboard`, `install-git`, `install-memlock`, `install-oomd`, `install` (all six), `uninstall`. `llamacpp`, `strata` and `maya` tasks live in several backend environments, so pass `-e <env>` or answer pixi's prompt.
 
 ## llamacpp recipes
 
@@ -113,17 +112,16 @@ Adding a backend: add it to both `variants.yaml` matrices, add a `case` to `buil
 
 ## Other recipes
 
-| Recipe              | What it packages                                                                                                                                                           |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pi-extensions`     | Runs `pi install` for each source in `PLUGINS` into `${PREFIX}/home/.pi/agent`; npm pins carry `npm:`. Bump pins, not the recipe version.                                  |
-| `pi-home`           | Copies `skills/`, `AGENTS.md`, `keybindings.json` into `${PREFIX}/home/.pi/agent/`, `web-search.json` one level up, and seeds an empty `agent/bin/`.                       |
-| `herdr`             | Prebuilt release binaries: Linux stable (`latest.json`, `v{version_stable}`), Windows preview (`preview.json`). Context pins versions and sha256s.                         |
-| `herdr-file-viewer` | Plugin root under `${PREFIX}/home/.config/herdr/plugins/herdr-file-viewer/`: prebuilt binary + manifest/scripts/config from the tagged source, plus portable `entry.json`. |
-| `strata`            | Strata app tree plus C++/CUDA or C++/HIP engine and image encoder, compiled at install time (`backend` variant; HIP uses system ROCm).                                     |
-| `maya`              | Project Maya app tree, pinned llama.cpp source, and `maya-hy4`/`maya-qwen4moe` engines (`backend` variant; HIP uses system ROCm).                                          |
-| `opendesign`        | OpenDesign daemon + static UI, built from the pinned tag with conda Node + pnpm.                                                                                           |
+| Recipe          | What it packages                                                                                                                                     |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pi-extensions` | Runs `pi install` for each source in `PLUGINS` into `${PREFIX}/home/.pi/agent`; npm pins carry `npm:`. Bump pins, not the recipe version.            |
+| `pi-home`       | Copies `skills/`, `AGENTS.md`, `keybindings.json` into `${PREFIX}/home/.pi/agent/`, `web-search.json` one level up, and seeds an empty `agent/bin/`. |
+| `herdr`         | Prebuilt release binaries: Linux stable (`latest.json`, `v{version_stable}`), Windows preview (`preview.json`). Context pins versions and sha256s.   |
+| `strata`        | Strata app tree plus C++/CUDA or C++/HIP engine and image encoder, compiled at install time (`backend` variant; HIP uses system ROCm).               |
+| `maya`          | Project Maya app tree, pinned llama.cpp source, and `maya-hy4`/`maya-qwen4moe` engines (`backend` variant; HIP uses system ROCm).                    |
+| `opendesign`    | OpenDesign daemon + static UI, built from the pinned tag with conda Node + pnpm.                                                                     |
 
-Both `herdr` recipes set `dynamic_linking.binary_relocation: false`: rattler-build's patchelf pass corrupts the static-pie musl Linux binaries. `inject-herdr-file-viewer.sh` merges the plugin into `~/.config/herdr/plugins.json` from `run-herdr.sh`, before the `PIXI`/`CONDA` env is stripped. Version bumps for all of these plus `llamacpp` have skills in `.agents/skills/`; `update-all` chains them and refreshes the lockfile.
+The `herdr` recipe sets `dynamic_linking.binary_relocation: false`: rattler-build's patchelf pass corrupts the static-pie musl Linux binaries. Version bumps for all of these plus `llamacpp` have skills in `.agents/skills/`; `update-all` chains them and refreshes the lockfile.
 
 ## Strata (`strata-{cuda,rocm}` envs, `strata.ini`)
 
@@ -299,7 +297,7 @@ Read-only `/`; tmpfs `/tmp`, `/home`, `/root`, `/run`; workdir bound read-write 
 
 ### Wrappers and Herdr
 
-`pixi r install` runs seven installers (bin, AppArmor, clipboard, renderers, git, memlock, oomd); `install-bin.sh` symlinks the `~/.local/bin` wrappers and installs the herdr desktop entry. Wrappers `cd` into the repo, pass your cwd as the workspace, and forward other args base64-encoded in `_FWD_ARGS`; they resolve relative bind paths against your cwd and route `--no-sandbox` to the `*-unsafe` task. Calling the pixi task directly needs a `--` separator before any flag (`pixi run pi --no-git` alone treats the flag as the workspace). `run-herdr.sh` registers the file-viewer plugin and strips `$CONDA_PREFIX/bin` from PATH so panes use the sandbox wrapper, not the raw Pi binary.
+`pixi r install` runs six installers (bin, AppArmor, clipboard, git, memlock, oomd); `install-bin.sh` symlinks the `~/.local/bin` wrappers and installs the herdr desktop entry. Wrappers `cd` into the repo, pass your cwd as the workspace, and forward other args base64-encoded in `_FWD_ARGS`; they resolve relative bind paths against your cwd and route `--no-sandbox` to the `*-unsafe` task. Calling the pixi task directly needs a `--` separator before any flag (`pixi run pi --no-git` alone treats the flag as the workspace). `run-herdr.sh` strips `$CONDA_PREFIX/bin` from PATH so panes use the sandbox wrapper, not the raw Pi binary.
 
 pi-subagents' `machine: "local"` / saved Herdr machines do not work inside this sandbox: `~/.config/herdr` and `/run` are absent, so the server socket is unreachable and the launcher unsets all `HERDR_*` variables. Background/foreground children inherit the namespace, binds and `--no-git` contract. `worktree: true` gets `PI_SUBAGENTS_WORKTREE_DIR=$HOME/.herdr/worktrees` bound read-write for git roots. `herdr integration install pi` is intentionally not installed.
 
@@ -414,8 +412,6 @@ pixi build
 pixi build --path pixi-recipes/llamacpp-source
 pixi build --path pixi-recipes/strata
 ```
-
-The file-viewer plugin needs a Herdr key binding (e.g. `prefix+f` → `herdr plugin action invoke open-file-viewer --plugin herdr-file-viewer`) and `herdr server reload-config`. Optional renderers (`glow`/`delta`/`bat`) come from `pixi r install-file-viewer-renderers`.
 
 ## Rules for coding agents
 

@@ -15,24 +15,22 @@ llamacpp-restart = { depends-on = ["llamacpp-stop", "llamacpp-start"] }
 install-apparmor = "bash scripts/install-apparmor.sh"
 install-bin = "bash scripts/install-bin.sh"
 install-clipboard = "bash scripts/install-clipboard.sh"
-install-file-viewer-renderers = "bash scripts/install-file-viewer-renderers.sh"
 install-git = "bash scripts/install-git.sh"
 install-memlock = "bash scripts/install-memlock.sh"
 # A model load holds the login session's cgroup above systemd-oomd's 50%
 # memory-pressure limit, and the kill target for that can be init.scope.
 install-oomd = "bash scripts/install-oomd.sh"
-install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-file-viewer-renderers", "install-git", "install-memlock", "install-oomd"] }
+install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-git", "install-memlock", "install-oomd"] }
 uninstall = "bash scripts/uninstall-bin.sh"
 
 [target.linux-aarch64-glibc234.tasks]
 install-apparmor = "bash scripts/install-apparmor.sh"
 install-bin = "bash scripts/install-bin.sh"
 install-clipboard = "bash scripts/install-clipboard.sh"
-install-file-viewer-renderers = "bash scripts/install-file-viewer-renderers.sh"
 install-git = "bash scripts/install-git.sh"
 install-memlock = "bash scripts/install-memlock.sh"
 install-oomd = "bash scripts/install-oomd.sh"
-install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-file-viewer-renderers", "install-git", "install-memlock", "install-oomd"] }
+install = { depends-on = ["install-apparmor", "install-bin", "install-clipboard", "install-git", "install-memlock", "install-oomd"] }
 uninstall = "bash scripts/uninstall-bin.sh"
 
 # Tasks invoke `bash scripts/*.sh`. On Windows a plain `bash` from PATH resolves
@@ -160,13 +158,6 @@ opendesign-help = "bash scripts/opendesign-help.sh"
 
 [feature.herdr.dependencies]
 herdr = { path = "pixi-recipes/herdr" }
-
-# No linux-aarch64 prebuilt exists upstream, so gate the dep.
-[feature.herdr.target.linux-64-glibc234.dependencies]
-herdr-file-viewer = { path = "pixi-recipes/herdr-file-viewer" }
-
-[feature.herdr.target.win-64.dependencies]
-herdr-file-viewer = { path = "pixi-recipes/herdr-file-viewer" }
 
 [feature.herdr.activation.env]
 EDITOR = "vim"

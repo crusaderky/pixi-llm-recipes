@@ -231,7 +231,6 @@ environments:
       - conda: https://prefix.dev/conda-forge/noarch/typing_extensions-4.16.0-pyhcf101f3_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/tzdata-2026e-h5d301ff_0.conda
       - conda: https://prefix.dev/conda-forge/noarch/urllib3-2.8.1-pyh5ded981_0.conda
-      - conda_source: herdr-file-viewer[30008218] @ pixi-recipes/herdr-file-viewer
       - conda_source: herdr[e090feaf] @ pixi-recipes/herdr
       - conda_source: pi-extensions[dc937a12] @ pixi-recipes/pi-extensions
       - conda_source: pi-home[77a9d247] @ pixi-recipes/pi-home
@@ -609,7 +608,6 @@ environments:
       - conda: https://prefix.dev/conda-forge/win-64/zlib-1.3.2-h6590445_4.conda
       - conda: https://prefix.dev/conda-forge/win-64/zlib-ng-2.3.3-h0261ad2_1.conda
       - conda: https://prefix.dev/conda-forge/win-64/zstd-1.6.0-h49982e4_0.conda
-      - conda_source: herdr-file-viewer[ec22adfd] @ pixi-recipes/herdr-file-viewer
       - conda_source: herdr[abbe17e5] @ pixi-recipes/herdr
       - conda_source: pi-extensions[e70ef823] @ pixi-recipes/pi-extensions
       - conda_source: pi-home[dfdf2b2d] @ pixi-recipes/pi-home
@@ -11595,49 +11593,6 @@ packages:
     - zstd >=1.6.0,<1.7.0a0
   size: 368181
   timestamp: 1795494307922
-- conda_source: herdr-file-viewer[30008218] @ pixi-recipes/herdr-file-viewer
-  variants:
-    target_platform: linux-64
-  license: MIT
-  build_packages:
-  - conda: https://prefix.dev/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/c-ares-1.34.9-hebe6cf0_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/curl-8.24.0-h7d1792d_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/icu-79.1-py314hb486520_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/keyutils-1.6.3-hebe6cf0_2.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/krb5-1.22.5-h3cb89aa_2.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libcurl-8.24.0-h7d1792d_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libedit-3.1.20260512-pl5321h373387f_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libev-4.33-h280c20c_3.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_10.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libgomp-16.2.0-he0feb66_10.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libnghttp2-1.72.0-he03f0d0_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libpsl-0.23.3-h7fe8442_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libssh2-1.11.1-h2c64611_3.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libstdcxx-16.2.0-h934c35e_10.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/libzlib-1.3.2-hc0fcb76_4.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/ncurses-6.6-hdb14827_1.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/openssl-4.1.1-h781a0a9_0.conda
-  - conda: https://prefix.dev/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
-  - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-hbd8a1cb_0.conda
-- conda_source: herdr-file-viewer[ec22adfd] @ pixi-recipes/herdr-file-viewer
-  variants:
-    target_platform: win-64
-  license: MIT
-  build_packages:
-  - conda: https://prefix.dev/conda-forge/noarch/ca-certificates-2026.11.20-h4c7d964_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/curl-8.24.0-hbbc124c_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/icu-79.1-h5112557_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/krb5-1.22.5-pl5321h412b070_2.conda
-  - conda: https://prefix.dev/conda-forge/win-64/libcurl-8.24.0-hbbc124c_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/libpsl-0.23.3-h6a2ebfe_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/libssh2-1.11.1-h432faae_3.conda
-  - conda: https://prefix.dev/conda-forge/win-64/libzlib-1.3.2-h6590445_4.conda
-  - conda: https://prefix.dev/conda-forge/win-64/openssl-4.1.1-hcddeb53_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/ucrt-10.0.28000.0-h57928b3_0.conda
-  - conda: https://prefix.dev/conda-forge/win-64/vc-14.5-h17caf24_46.conda
-  - conda: https://prefix.dev/conda-forge/win-64/vc14_runtime-14.52.37029-h0e191be_46.conda
-  - conda: https://prefix.dev/conda-forge/win-64/vcomp14-14.52.37029-h54d7a3b_46.conda
 - conda_source: herdr[abbe17e5] @ pixi-recipes/herdr
   variants:
     target_platform: win-64

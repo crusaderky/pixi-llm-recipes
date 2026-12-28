@@ -7,11 +7,6 @@
 set -o errexit
 set -o nounset
 
-# Runs before $CONDA_PREFIX is stripped from PATH.
-if [ -n "${CONDA_PREFIX:-}" ] && [ -x "${CONDA_PREFIX}/bin/herdr" ]; then
-    bash "$(dirname "${BASH_SOURCE[0]}")/inject-herdr-file-viewer.sh" || true
-fi
-
 HERDR_BIN="$(command -v herdr)"
 
 # Strip $CONDA_PREFIX/bin so `pi` in a pane resolves the wrapper, not the raw binary.

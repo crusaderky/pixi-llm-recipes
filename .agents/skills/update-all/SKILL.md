@@ -1,6 +1,6 @@
 ---
 name: update-all
-description: Update every pinned recipe (llama.cpp source + binary, pi-extensions, herdr, herdr-file-viewer, strata, maya, opendesign), then refresh the lockfile with `pixi update`. Triggered by "update yourself", "update everything", or "do a full update".
+description: Update every pinned recipe (llama.cpp source + binary, pi-extensions, herdr, strata, maya, opendesign), then refresh the lockfile with `pixi update`. Triggered by "update yourself", "update everything", or "do a full update".
 compatibility: Requires network access to api.github.com, registry.npmjs.org and herdr.dev. Designed for the pixi-llm-recipes project.
 allowed-tools: Bash, Read, Edit, WebFetch
 ---
@@ -36,20 +36,19 @@ nothing moved.
    `llamacpp-binary`; the source follows the newest git tag, the binary the newest tag with
    release assets. Never changes `fork:` or `asset_prefix:`.
 2. **update-pi-extensions** — npm pins in the `PLUGINS` list.
-3. **update-herdr-file-viewer** — version + two SHA-256 digests.
-4. **update-herdr** — stable (Linux) and preview (Windows) pins.
-5. **update-strata** — the `version` pin plus the llama.cpp commit its engine builds against,
+3. **update-herdr** — stable (Linux) and preview (Windows) pins.
+4. **update-strata** — the `version` pin plus the llama.cpp commit its engine builds against,
    then `pixi install -e strata-cuda` and `-e strata-rocm` on ROCm hosts (the engine is compiled, so the pin alone is a
    half-update; ~5-9 min each).
-6. **update-maya** — the `version` pin plus the llama.cpp commit and the run requirements its
+5. **update-maya** — the `version` pin plus the llama.cpp commit and the run requirements its
    recipe carries, then `pixi install -e maya-cuda` and `-e maya-rocm` on ROCm hosts (the engines are compiled, so the pin
    alone is a half-update; no-op updates rebuild nothing). A packaged-engine recipe: a bump does not move
    `pixi.lock`. This is the slow step (~8 min on 32 cores, twice).
-7. **update-opendesign** — the `version` tag pin, the source archive `sha256` and the
+6. **update-opendesign** — the `version` tag pin, the source archive `sha256` and the
    `pnpm_version` the tag's lockfile demands, then `pixi install -e design` and the
    empty-environment smoke test. A pin bump does not move `pixi.lock` (path recipe).
-8. **`pixi update`** from the project root, to refresh `pixi.lock`.
-9. **Report**:
+7. **`pixi update`** from the project root, to refresh `pixi.lock`.
+8. **Report**:
 
 ```
 ## Update Complete
@@ -63,7 +62,7 @@ nothing moved.
 ### pi-extensions
 - Updated: <packages with bumps>   /  Up to date: <rest>
 
-### herdr-file-viewer / herdr
+### herdr
 - <old> → <new>, or "already at latest <version>"
 
 ### strata

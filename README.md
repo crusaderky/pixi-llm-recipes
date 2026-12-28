@@ -269,7 +269,6 @@ Skills under `.agents/skills/` are available only when pi starts in this reposit
 - `llamacpp-changelog` — summarize llama.cpp changes between refs
 - `test-git-auth` — verify sandboxed GitHub authentication and policy guards
 - `update-all` — refresh all pinned recipes and the lockfile
-- `update-herdr-file-viewer` — update [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
 - `update-herdr` — update [Herdr](https://herdr.dev/)
 - `update-llamacpp` — update both llama.cpp recipes
 - `update-maya` — update the Maya recipe (version pin, the llama.cpp commit and requirements)
@@ -295,7 +294,6 @@ setup is versioned and reproducible:
 
 | Extension                                                                            | Purpose                                              |
 | ------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| [pi-btw](https://pi.dev/packages/pi-btw)                                             | build-time workspace tooling                         |
 | [pi-intercom](https://pi.dev/packages/pi-intercom)                                   | messaging between pi sessions in the same sandbox    |
 | [pi-llama-cpp](https://pi.dev/packages/pi-llama-cpp)                                 | zero-config llama.cpp integration                    |
 | [pi-ollama-cloud](https://pi.dev/packages/pi-ollama-cloud)                           | Ollama cloud model provider + web search / web fetch |
@@ -380,17 +378,6 @@ Windows:
 ```bash
 pixi r herdr        # Launch herdr
 ```
-
-### herdr-file-viewer plugin
-
-herdr comes with [herdr-file-viewer](https://github.com/smarzban/herdr-file-viewer)
-pre-installed and pre-configured, bound to the following keyboard shortcuts:
-
-- Ctrl+F: open it in a split pane
-- Alt+F: open it in a new tab
-
-`pixi r install` also installs its optional Markdown/terminal renderers (`delta`, `bat`,
-`glow`) when missing, so files render nicely inside the viewer.
 
 ## git worktrees
 
