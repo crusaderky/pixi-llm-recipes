@@ -71,7 +71,7 @@ pixi-recipes/
 | `pytools`                                         | python 3.14, `llama-benchy`, huggingface_hub, transformers, openai, matplotlib, tomli-w | `llama-benchy`, `llama-benchy-strata`, `llama-benchy-maya`, `hf`, `context-bench`, `aggregate-context-bench`, `perplexity-report`, `llamacpp-changelog`, `gguf-meta-extract`, `openrouter-models` |
 | `lint`                                            | lefthook, ruff, dprint, actionlint, shellcheck, pyflakes, codespell, blacken-docs       | `lint`, `install-git-hooks`, `update-dprint`                                                                                                                                                      |
 
-Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `strata-cuda` and `strata-rocm` (plus the `strata` CUDA alias); `maya-cuda` and `maya-rocm` (plus the `maya` CUDA alias); `agents` = `pi` + `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint` is its feature alone.
+Environments: eight `llamacpp-{source,binary}-{cpu,cuda,vulkan,rocm}`; `strata-cuda` and `strata-rocm`; `maya-cuda` and `maya-rocm`; `agents` = `pi` + `pi-launcher` + `sandbox` + `git` + `git-launcher` + `herdr` + `pytools` (no standalone `herdr` env); `design` = `opendesign` + `pi` + `sandbox` + `git`; `lint` is its feature alone.
 
 Ports: llama-server 9931, Strata 8082 (`strata.ini`), Maya 8086 (`maya.ini`).
 
@@ -129,7 +129,7 @@ Both `herdr` recipes set `dynamic_linking.binary_relocation: false`: rattler-bui
 
 [Strata](https://github.com/Niko1221/Strata) runs Qwen3.8-Flash-Next (125B MoE), Inkling-2-Mini (26.4B MoE, looped) and other models on one GPU plus system RAM, serving OpenAI/Anthropic/Responses APIs on `127.0.0.1:<port from strata.ini>` (8082). It refuses a port someone else owns and distinguishes its own `/health` (carries `"loaded"`) from llama-server's. Running it alongside llama-server is a VRAM question, not a port one.
 
-The tasks take one profile argument: a section of `strata.ini` or one of its aliases, matched case-insensitively. `strata-start` and `strata-restart` require it; `strata-stop` needs none. Several profiles share each backend env (`strata-cuda`, `strata-rocm`; `strata` aliases the CUDA one). The feature activation sets `STRATA_BACKEND=cuda|hip`; `--backend` is refused in `strata.ini` and must match the environment on the command line.
+The tasks take one profile argument: a section of `strata.ini` or one of its aliases, matched case-insensitively. `strata-start` and `strata-restart` require it; `strata-stop` needs none. Several profiles share each backend env (`strata-cuda`, `strata-rocm`). The feature activation sets `STRATA_BACKEND=cuda|hip`; `--backend` is refused in `strata.ini` and must match the environment on the command line.
 
 ```bash
 pixi install -e strata-cuda     # or strata-rocm on an AMD GPU with system ROCm 10 (~8 min on 32 cores, once)

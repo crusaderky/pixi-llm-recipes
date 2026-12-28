@@ -32,6 +32,8 @@ PROFILE_ENV = "MAYA_PROFILE"
 APP_ENV = "MAYA_APP"
 #: the backend environment selects this; upstream's spelling is cuda/hip
 BACKEND_ENV = "MAYA_BACKEND"
+#: the two backend-split pixi environments
+ENV_NAMES = ("maya-cuda", "maya-rocm")
 #: a profile's description, not a maya.py flag
 PROFILE_META_KEYS = frozenset({"aliases"})
 
@@ -180,7 +182,7 @@ def normalize_backend(value: str) -> str:
 
 
 def app_backend(app: Path) -> str:
-    """The backend an installed app tree was built for; old trees default to CUDA."""
+    """The backend an installed app tree was built for, defaulting to CUDA."""
     try:
         record = json.loads((app / "BUILD.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -191,7 +193,7 @@ def app_backend(app: Path) -> str:
 
 
 def backend() -> str:
-    """Select the environment backend, honoring explicit roots and legacy trees."""
+    """Select the environment backend, honoring explicit roots and installed trees."""
     configured = os.environ.get(BACKEND_ENV)
     override = os.environ.get(APP_ENV)
     if override:
@@ -211,11 +213,11 @@ def backend() -> str:
         root = Path(prefix) / "opt" / "maya"
         if (root / "maya.py").is_file():
             return app_backend(root)
-    found = {
-        app_backend(root)
-        for root in repo_root().glob(".pixi/envs/*/opt/maya")
-        if (root / "maya.py").is_file()
-    }
+    found = set()
+    for name in ENV_NAMES:
+        root = repo_root() / ".pixi" / "envs" / name / "opt" / "maya"
+        if (root / "maya.py").is_file():
+            found.add(app_backend(root))
     return found.pop() if len(found) == 1 else "cuda"
 
 
@@ -497,13 +499,14 @@ def package_app_dirs() -> list[Path]:
     """
     root = os.environ.get(APP_ENV)
     prefix = os.environ.get("CONDA_PREFIX")
-    names = ("maya", "maya-cuda", "maya-rocm")
     candidates = [Path(root) if root else None]
     if prefix:
         candidates.append(Path(prefix) / "opt" / "maya")
-        candidates.extend(Path(prefix).parent / name / "opt" / "maya" for name in names)
+        candidates.extend(
+            Path(prefix).parent / name / "opt" / "maya" for name in ENV_NAMES
+        )
     candidates.extend(
-        repo_root() / ".pixi" / "envs" / name / "opt" / "maya" for name in names
+        repo_root() / ".pixi" / "envs" / name / "opt" / "maya" for name in ENV_NAMES
     )
     return [
         path

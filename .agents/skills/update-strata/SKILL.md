@@ -121,7 +121,7 @@ here.
 After `pixi install -e strata-cuda` (and `strata-rocm`), anything printed below is a real break:
 
 ```bash
-APP=.pixi/envs/strata/opt/strata
+APP=.pixi/envs/strata-cuda/opt/strata/terminal
 while read -r file pattern; do
   grep -q -- "$pattern" "$APP/$file" 2>/dev/null || echo "MISSING: $file <- $pattern"
 done <<'EOF'

@@ -31,6 +31,8 @@ INI_SECTION = (
 PROFILE_ENV = "STRATA_PROFILE"
 #: the backend environment selects this; upstream's spelling is cuda/hip
 BACKEND_ENV = "STRATA_BACKEND"
+#: the two backend-split pixi environments
+ENV_NAMES = ("strata-cuda", "strata-rocm")
 #: a profile's description, not a setup.py flag
 PROFILE_META_KEYS = frozenset({"aliases"})
 #: what this wrapper records per model: the part of the command line setup.py reads only
@@ -141,7 +143,7 @@ def normalize_backend(value: str) -> str:
 
 
 def app_backend(root: Path) -> str:
-    """The backend an installed app tree was built for; old trees default to CUDA."""
+    """The backend an installed app tree was built for, defaulting to CUDA."""
     for path in (
         root / "BUILD.json",
         root / "terminal" / "engine" / "BUILD.json",
@@ -157,7 +159,7 @@ def app_backend(root: Path) -> str:
 
 
 def backend() -> str:
-    """Select the environment backend, honoring explicit roots and legacy trees."""
+    """Select the environment backend, honoring explicit roots and installed trees."""
     configured = os.environ.get(BACKEND_ENV)
     override = os.environ.get("STRATA_ROOT")
     if override:
@@ -177,11 +179,11 @@ def backend() -> str:
         root = Path(prefix) / "opt" / "strata"
         if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file():
             return app_backend(root)
-    found = {
-        app_backend(root)
-        for root in repo_root().glob(".pixi/envs/*/opt/strata")
-        if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file()
-    }
+    found = set()
+    for name in ENV_NAMES:
+        root = repo_root() / ".pixi" / "envs" / name / "opt" / "strata"
+        if (root / "setup.py").is_file() or (root / "terminal" / "setup.py").is_file():
+            found.add(app_backend(root))
     return found.pop() if len(found) == 1 else "cuda"
 
 
@@ -622,15 +624,14 @@ def app_dirs() -> list[Path]:
     """
     prefix = os.environ.get("CONDA_PREFIX")
     root = os.environ.get("STRATA_ROOT")
-    names = ("strata", "strata-cuda", "strata-rocm")
     candidates = [Path(root) if root else None]
     if prefix:
         candidates.append(Path(prefix) / "opt" / "strata")
         candidates.extend(
-            Path(prefix).parent / name / "opt" / "strata" for name in names
+            Path(prefix).parent / name / "opt" / "strata" for name in ENV_NAMES
         )
     candidates.extend(
-        repo_root() / ".pixi" / "envs" / name / "opt" / "strata" for name in names
+        repo_root() / ".pixi" / "envs" / name / "opt" / "strata" for name in ENV_NAMES
     )
     # 0.2.16 moved setup.py one level down into terminal/; both layouts are one app tree.
     return [
