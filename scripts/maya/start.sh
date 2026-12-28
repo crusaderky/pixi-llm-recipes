@@ -11,8 +11,8 @@ set -o pipefail
 # so `pixi clean` never costs a download: `pixi r maya-install <profile>` puts the links, the
 # pack and the config back.
 #
-# A profile's first start downloads its files (~117 GB for Hy4-Flash · Maya-S with its n-gram
-# table), links them and indexes them into a pack; `pixi run maya-install <profile>` does that
+# A profile's first start downloads its files (~119 GB for Hy4.1-Flash · Maya-S with its n-gram
+# table, row scales and drafter), links them and indexes them into a pack; `pixi run maya-install <profile>` does that
 # without starting anything. Nothing is compiled: the engine came with the package.
 #
 # Maya listens on the port maya.ini says (`port`): llama-server owns 9931 and Strata 8082, so
@@ -61,7 +61,7 @@ export MAYA_PROFILE="${PROFILE}"
 
 if [[ -z "${PROFILE}" ]]; then
     echo "A model name is required: pixi run maya-start <profile> (or maya-restart <profile>)." >&2
-    echo "Use a maya.ini section or alias, e.g. Hy4; matching ignores case." >&2
+    echo "Use a maya.ini section or alias, e.g. Hy4.1; matching ignores case." >&2
     exit 2
 fi
 # Resolve the name before a restart stops anything. run.py lists the known names on a miss.

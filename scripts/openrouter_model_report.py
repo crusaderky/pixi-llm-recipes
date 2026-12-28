@@ -47,8 +47,8 @@ Usage:
     openrouter_model_report.py https://openrouter.ai/z-ai/glm-5.3 -o /tmp
 
 Every failure names the exact URL that failed. A model ref that 404s on the page
-also gets the closest ids from OpenRouter's public model list ("tencent-hy4-flash"
--> "did you mean: tencent/hy4-flash?").
+also gets the closest ids from OpenRouter's public model list ("tencent-hy4.1-flash"
+-> "did you mean: tencent/hy4.1-flash?").
 """
 
 from __future__ import annotations
@@ -266,7 +266,7 @@ def _norm_id(ref: str) -> str:
 
 def suggest_models(ref: str, *, limit: int = 3) -> list[str]:
     """OpenRouter ids closest to a ref that 404'd, from the public model list.
-    A missing slash scores 1.0 ("tencent-hy4-flash" -> "tencent/hy4-flash").
+    A missing slash scores 1.0 ("tencent-hy4.1-flash" -> "tencent/hy4.1-flash").
     Returns [] when the catalog is unreachable."""
     try:
         catalog = http_json(CATALOG_URL, retries=1)

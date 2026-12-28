@@ -116,7 +116,7 @@ about:
   repository: https://github.com/mw00/project-maya
   license: MIT
   license_file: maya/LICENSE
-  summary: GLM-5.3, DeepSeek-V4.1-Flash, MiniMax-M3.1, Hy4-Flash, Inkling 2, Ling-3.2 and Qwen4 on one GPU
+  summary: GLM-5.3, DeepSeek-V4.1-Flash, MiniMax-M3.1, Hy4.1-Flash, Inkling 2, Ling-3.2 and Qwen4 on one GPU
   description: |
     Project Maya runs a family of very large mixture-of-experts models on one consumer GPU
     (or several) plus system RAM and an SSD, keeping the experts a conversation uses on the
@@ -125,6 +125,6 @@ about:
 
     Every model family has its own C++/CUDA or C++/HIP engine, compiled against llama.cpp at
     the commit setup.py pins. This package installs the app tree, that llama.cpp source and
-    the Hy4-Flash and Qwen4 engines compiled here. Other family engines are not packaged.
+    the Hy4.1-Flash and Qwen4 engines compiled here. Other family engines are not packaged.
     CUDA uses conda's runtime; ROCm uses the host's system ROCm. The model files are fetched
     into the shared Hugging Face cache, where llama-server finds the same blobs.

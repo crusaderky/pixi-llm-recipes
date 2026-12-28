@@ -966,7 +966,7 @@ MODEL_KV: dict[str, ModelKV] = {
             CompressedKV("lid (indexer)", 78, 1, 128, 0, ratio=1, per_seq=False),
         ),
     ),
-    # Hy4-flash (`AngelSlim/Hy4-flash-GGUF`): `hy_v4_flash`, whose runnable
+    # Hy4.1-flash (`AngelSlim/Hy4.1-flash-GGUF`): `hy_v4_flash`, whose runnable
     # reference is the open llama.cpp PR #32517 (head 0a054d0b), not the pinned
     # fork. Reading only its generic GGUF hparams counts the MTP block and misses
     # the k-pool indexer; both rules live in gguf-meta-extract too. From that
@@ -993,7 +993,7 @@ MODEL_KV: dict[str, ModelKV] = {
     # The Engram n-gram table is weights, not cache: the 4 modules (layers
     # 1/11/21/31) share one lazily read `per_layer_token_embd.weight`, which
     # gguf-meta-extract reports separately from resident weights.
-    "Hy4-flash": ModelKV(
+    "Hy4.1-Flash": ModelKV(
         full_attn_layers=12,
         full_attn_kv_heads=1,
         sliding_window_layers=30,

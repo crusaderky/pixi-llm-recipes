@@ -961,7 +961,7 @@ _ARCH_INDEXER_SIDE_CACHE = {
     # name is `hy_v4`.
     "hyv4",
     "hy_v4",
-    # Hy4-Flash's k-pool indexer lives in `llama_memory_idx_iswa`: same shape,
+    # Hy4.1-Flash's k-pool indexer lives in `llama_memory_idx_iswa`: same shape,
     # but only on the sparse layers that own one, at a width of
     # `indexer_head_size * indexer_kpool_row`.
     "hy_v4_flash",
@@ -997,7 +997,7 @@ _ARCH_INDEXER_TOP_K_GATED = {"hy_v4", "hy_v4_flash"}
 # `llama_kv_cache_dsa` call of llama-model.cpp. `hyv4` is deliberately absent:
 # its patched `create_memory` branch passes `nullptr` for both filters, so its
 # indexer cache is allocated on *every* cached layer even though only the
-# `attention.indexer.is_full` ones are ever written or read. Hy4-Flash filters on
+# `attention.indexer.is_full` ones are ever written or read. Hy4.1-Flash filters on
 # `!is_swa(il) && is_indexer_full(il)` (a layer cannot be both), so only its
 # sparse layers get a row.
 _ARCH_INDEXER_FULL_ONLY = {"glm-dsa", "hy_v4", "hy_v4_flash"}

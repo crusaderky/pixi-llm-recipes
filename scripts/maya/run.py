@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run one Project Maya profile out of the pixi environment.
 
-    pixi run maya-start Hy4                     # serve (prepares first if the profile is new)
-    pixi run maya-install Hy4                   # prepare only: files, links, pack, config
-    pixi run maya-start Hy4 -- --context 131072 # anything after `--` goes to maya.py
+    pixi run maya-start Hy4.1                     # serve (prepares first if the profile is new)
+    pixi run maya-install Hy4.1                   # prepare only: files, links, pack, config
+    pixi run maya-start Hy4.1 -- --context 131072 # anything after `--` goes to maya.py
     python scripts/maya/run.py --print port     # what start.sh asks it
 
 What this changes against calling ``maya.py`` directly:
@@ -22,7 +22,7 @@ What this changes against calling ``maya.py`` directly:
   ``.venv`` and pip-install unpinned dependencies.  ``MAYA_SH=1``, the marker ``maya.sh`` sets
   itself, says the interpreter is already the right one.
 * **Files from the shared Hugging Face cache.** A family whose files Maya publishes as a JSON
-  manifest (``tools/hy4/download.json`` today) is fetched at the pinned revision into
+  manifest (``tools/hy4/download_41.json`` today) is fetched at the pinned revision into
   ``~/.cache/huggingface/hub`` and symlinked under the names the manifest expects into
   ``<env>/opt/maya/models/<size>/``; Maya verifies sizes and sha256 and writes the pack beside
   them.  A family without such a manifest keeps Maya's own downloader.
@@ -218,14 +218,14 @@ def prune_links(folder: Path, keep: list[str]) -> None:
 def hy4_plan(
     app: Path, key: str, pairs: list[tuple[str, str | None]]
 ) -> tuple[Path, list[tuple[str, str, str, int]], list[str]]:
-    """Hy4-Flash's files for one size, as ``(model folder, [(repo, revision, path, size)],
+    """Hy4.1-Flash's files for one size, as ``(model folder, [(repo, revision, path, size)],
     local names)`` -- what to fetch, in the order Maya's manifest lists it.
 
-    The manifest (``tools/hy4/download.json``) names each size's trunk, the n-gram table every
-    size shares, the size's DFly2 drafter, the MTP block when a profile drafts with it instead,
-    and the vision tower's mmproj unless ``--no-vision``.
+    The manifest (``tools/hy4/download_41.json``) names each size's trunk, the n-gram table and
+    BF16 row scales every size shares, the shared DFly2.1 drafter, the MTP block when a profile
+    drafts with it instead, and the vision tower's mmproj unless ``--no-vision``.
     """
-    manifest = json.loads((app / "tools" / "hy4" / "download.json").read_text("utf-8"))
+    manifest = json.loads((app / MANIFESTS["hy4"]).read_text("utf-8"))
     full = quants(app).full_name("hy4", key)
     entry = (manifest.get("quants") or {}).get(full) or {}
     if not entry.get("files"):
@@ -240,10 +240,16 @@ def hy4_plan(
     ]
     for rel, (size, _sha) in (manifest.get("ngram") or {}).items():
         wanted.append((repo, revision, rel, size))
+    for rel, (size, _sha) in (manifest.get("engram_scales") or {}).items():
+        wanted.append((repo, revision, rel, size))
     drafting = (flag_value(pairs, "--drafting") or "").lower()
     if drafting in ("dfly2", "on", "measure") or not drafting:
-        for rel, (size, _sha) in (entry.get("drafter") or {}).items():
-            wanted.append((repo, revision, rel, size))
+        per_size = entry.get("drafter") or {}
+        shared = not per_size and bool(manifest.get("drafter"))
+        files = per_size or (manifest.get("drafter") or {})
+        rev = manifest.get("drafter_revision") or revision if shared else revision
+        for rel, (size, _sha) in files.items():
+            wanted.append((repo, rev, rel, size))
     if drafting in ("mtp", "on"):
         for rel, (size, _sha) in (manifest.get("mtp") or {}).items():
             wanted.append((repo, manifest.get("mtp_revision") or revision, rel, size))
@@ -354,7 +360,7 @@ def sync_model(app: Path, pairs: list[tuple[str, str | None]]) -> Path | None:
     family, key = split
     if MANIFESTS.get(family) == "tools/qwen4/download.json":
         folder, wanted, names = qwen4_plan(app, key or "", pairs)
-    elif MANIFESTS.get(family) == "tools/hy4/download.json":
+    elif MANIFESTS.get(family) == "tools/hy4/download_41.json":
         folder, wanted, names = hy4_plan(app, key or "", pairs)
     else:
         return None
@@ -632,7 +638,7 @@ def main() -> int:
     if not model:
         die(
             f"{ini_path()}: profile {profile} has no `model`",
-            "give it one, e.g. `model = hy4-flash-maya-s` (`pixi run maya-help` lists the ids)",
+            "give it one, e.g. `model = hy4.1-flash-maya-s` (`pixi run maya-help` lists the ids)",
         )
     context = flag_value(pairs, "--context")
     if not context:
@@ -670,7 +676,7 @@ def main() -> int:
 
     # A start applies only maya.py's start-time flags to an installed config.  `--model-dir`
     # is a preparation flag, never a start one: maya.py reads it as "the files of a model you
-    # already have", and without a family flag that means DeepSeek -- a Hy4-Flash start would
+    # already have", and without a family flag that means DeepSeek -- a Hy4.1-Flash start would
     # go and set up maya-ds4.
     start_flags = [p for p in pairs if p[0] in START_FLAGS]
     prepare_flags = list(start_flags)

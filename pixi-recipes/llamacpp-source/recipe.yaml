@@ -20,7 +20,7 @@ context:
 
   # mainline plus custom patches
   # + llama-perplexity collision probability measure
-  # + Support for Hy4-flash Maya-* GGUFs
+  # + Support for Hy4.1-Flash Maya-* GGUFs
   # + Support for Majorana-1 (from SyzygyResearch/llama.cpp-mach)
   # + Multi-row MMVQ from https://github.com/ggml-org/llama.cpp/pull/34982, ported to RDNA3.5
   fork: crusaderky/llama.cpp

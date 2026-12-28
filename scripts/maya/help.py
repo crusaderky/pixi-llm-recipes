@@ -2,8 +2,8 @@
 """Every command-line parameter Maya accepts, and where this project sets them.
 
     pixi run maya-help                      # the first profile in maya.ini
-    pixi run maya-help Hy4                  # one named profile or alias
-    pixi run maya-help Hy4 -- --context 131072   # what a run would look like
+    pixi run maya-help Hy4.1                  # one named profile or alias
+    pixi run maya-help Hy4.1 -- --context 131072   # what a run would look like
 
 The second half is Maya's own ``maya.py --help``, printed by maya.py itself, so the flag
 list cannot drift from the version this project packages.

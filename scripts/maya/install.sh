@@ -12,7 +12,7 @@ set -o pipefail
 #
 # This is also the command that applies a change to a setting maya.py only reads when it
 # prepares (`context`, `drafting`, `no-vision`, ...). `--` forwards anything else to Maya's
-# own setup, e.g. `pixi run maya-install Hy4 -- --repack`.
+# own setup, e.g. `pixi run maya-install Hy4.1 -- --repack`.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LOG="$PWD/maya.log"

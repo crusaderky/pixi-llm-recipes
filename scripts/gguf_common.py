@@ -74,7 +74,7 @@ GGML_SIZES = {
     41: ("Q1_0", 128, 18),
     42: ("Q2_0", 64, 18),  # mainline group-64, 2.25 bpw
     # one byte per element. Newer than the pinned fork (GGML_TYPE_COUNT 43), so a
-    # file using it loads only on a llama.cpp that has the type: Hy4-Flash's
+    # file using it loads only on a llama.cpp that has the type: Hy4.1-Flash's
     # F8_E4M3 Engram table, PR #32517.
     43: ("F8_E4M3", 1, 1),
     # --- ik-llama.cpp / DFlash quant types (ids >= 133) ---
@@ -398,7 +398,7 @@ ARCH_LAZY_TENSORS = {
     # `ple.heads_per_ngram`. There is no `engram_embd.weight`: the arch's own
     # `blk.N.engram_kv` / `engram_gate` tensors are ordinary resident weights.
     "deepseek41": ("per_layer_token_embd.weight",),
-    # `{ple_head_dim, n_rows}` on Hy4-Flash too: `hy-v4-flash.cpp` folds all
+    # `{ple_head_dim, n_rows}` on Hy4.1-Flash too: `hy-v4-flash.cpp` folds all
     # `ple.layers` modules into one tensor and creates it with `TENSOR_READ_LAZY`.
     "hy_v4_flash": ("per_layer_token_embd.weight",),
 }

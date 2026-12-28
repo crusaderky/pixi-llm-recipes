@@ -52,7 +52,7 @@ BASE_ARGS = [
 #: llama-benchy cuts the corpus into token counts with a local tokenizer, but Maya's
 #: /v1/models carries none.  These are the families whose own tokenizer is a Hub repo.
 #: A `--tokenizer` after `--` still wins.
-DEFAULT_TOKENIZER = "tencent/Hy4-flash"
+DEFAULT_TOKENIZER = "tencent/Hy4.1-flash"
 QWEN4_TOKENIZER_REPO = "Qwen/Qwen4-35B-A3B"
 QWEN4_TOKENIZER_REVISION = "849378c8db0d4537b7c6731738147378729d8920"
 QWEN4_TOKENIZER_FILE = "tokenizer-compat/tokenizer.json"
@@ -69,7 +69,7 @@ def qwen4_tokenizer() -> str:
 
 
 TOKENIZERS = (
-    ("hy4", "tencent/Hy4-flash"),
+    ("hy4", "tencent/Hy4.1-flash"),
     ("inkling-2-mini", "thinkingmachines/Inkling-2-Mini"),
     ("inkling-2-small", "thinkingmachines/Inkling-2-Small"),
     ("ling-3.2-air", "inclusionAI/Ling-3.2-air"),

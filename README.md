@@ -106,11 +106,9 @@ port is **8082**.
 pixi install -e strata-cuda      # (optional) compile the engine; strata-rocm on AMD (`strata` is the CUDA alias)
 pixi r -e strata-cuda strata-install QFN        # (optional) prepare Qwen3.8-Flash-Next (case insensitive)
 pixi r -e strata-cuda strata-install Inkling    # (optional) prepare Inkling-2-Mini
-pixi r -e strata-cuda strata-install Hy4        # (optional) prepare Hy4-Flash
 pixi r -e strata-cuda strata-install Qwen4      # (optional) prepare Qwen4-35B-A3B
 pixi r -e strata-cuda strata-start QFN          # Start server for Qwen3.8-Flash-Next
 pixi r -e strata-cuda strata-start Inkling      # Start server for Inkling-2-Mini
-pixi r -e strata-cuda strata-start Hy4          # Start server for Hy4-Flash
 pixi r -e strata-cuda strata-start Qwen4        # Start server for Qwen4-35B-A3B
 pixi r -e strata-cuda strata-restart QFN        # Restart a named model
 pixi r -e strata-cuda strata-stop               # Stops whichever profile is running
@@ -139,13 +137,13 @@ supports different models. Profiles live in `maya.ini`; the default port is **80
 
 ```bash
 pixi install -e maya-cuda    # the app, engines, and Python runtime; maya-rocm on AMD (`maya` is the CUDA alias)
-pixi r -e maya-cuda maya-install Hy4      # fetch the model files, link them, build the pack, write the config
+pixi r -e maya-cuda maya-install Hy4.1    # fetch the model files, link them, build the pack, write the config
 pixi r -e maya-cuda maya-install Qwen4
-pixi r -e maya-cuda maya-start Hy4        # serve Hy4-Flash (case insensitive; prepares first if it has to)
+pixi r -e maya-cuda maya-start Hy4.1      # serve Hy4.1-Flash (case insensitive; prepares first if it has to)
 pixi r -e maya-cuda maya-start Qwen4
-pixi r -e maya-cuda maya-restart Hy4      # restart a named model
+pixi r -e maya-cuda maya-restart Hy4.1    # restart a named model
 pixi r -e maya-cuda maya-stop             # stop whichever profile is running
-pixi r -e maya-cuda maya-help Hy4         # every parameter you can put in that profile
+pixi r -e maya-cuda maya-help Hy4.1       # every parameter you can put in that profile
 ```
 
 Pass `-e maya-rocm` instead of `-e maya-cuda` on an AMD GPU; pixi prompts when a task
@@ -169,9 +167,8 @@ the router started with `pixi r llamacpp-start`.
 
 | Engine                | Model              | bpw  | Disk size | Context        | VRAM<sup>1</sup>     | Prefill<sup>2</sup> | Decode<sup>2</sup> | Vision |
 | --------------------- | ------------------ | ---- | --------- | -------------- | -------------------- | ------------------- | ------------------ | ------ |
-| Maya                  | Hy4-Flash          | 2.76 | 110 GiB   | 256k q8        | 20.1 GiB<sup>3</sup> | 354 tok/s           | 23 tok/s           | ✅     |
-| Strata                | Hy4-Flash          | ~3.2 | 139 GiB   | 256k int8      | 21.1 GiB<sup>3</sup> | 459 tok/s           | 10 tok/s           | ✅     |
-| llama.cpp<sup>4</sup> | Hy4-Flash          | 2.76 | 110 GiB   | 256k q5        | 21.1 GiB<sup>3</sup> | 128 tok/s           | 18 tok/s           | ✅     |
+| Maya                  | Hy4.1-Flash        | 2.72 | 111 GiB   | 256k q8        | 19.8 GiB<sup>3</sup> | 580 tok/s           | 31 tok/s           | ✅     |
+| llama.cpp<sup>4</sup> | Hy4.1-Flash        | 2.72 | 111 GiB   | 256k q5        | 20.7 GiB<sup>3</sup> | 140 tok/s           | 19 tok/s           | 🔴     |
 | Strata                | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k int8      | 19.5 GiB<sup>3</sup> | 1,690 tok/s         | 60 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-Flash      | 3.49 | 79 GiB    | 256k q5/q4     | 22.0 GiB<sup>3</sup> | 189 tok/s           | 35 tok/s           | ✅ CPU |
 | Strata                | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 1M int8        | 20.7 GiB<sup>3</sup> | 4,778 tok/s         | 271 tok/s          | ✅     |

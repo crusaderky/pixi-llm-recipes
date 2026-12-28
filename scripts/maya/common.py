@@ -138,7 +138,7 @@ MODEL_IDS = {
     "deepseek": "deepseek-v4.1-flash",
     "minimax": "minimax-m3.1-flash",
     "qwen": "cyber-frost-3.8-ps",
-    "hy4": "hy4-flash",
+    "hy4": "hy4.1-flash",
     "ik2": "inkling-2-mini",
     "ling": "ling-3.2-air",
     "qwen4moe": "qwen4-35b-a3b",
@@ -149,7 +149,7 @@ MODEL_IDS = {
 #: family that is not here keeps its files in maya.py's own MODELS table, and Maya downloads
 #: them itself.
 MANIFESTS = {
-    "hy4": "tools/hy4/download.json",
+    "hy4": "tools/hy4/download_41.json",
     "deepseek": "tools/ds4/download.json",
     "minimax": "tools/mm3/download.json",
     "ik2": "tools/ik2/download.json",
@@ -259,7 +259,7 @@ def _ini_parser(path: Path) -> configparser.ConfigParser:
 
 
 def parse_aliases(value: str | None) -> list[str]:
-    """`aliases = [Hy4, Flash]` as the names it declares."""
+    """`aliases = [Hy4.1, Flash]` as the names it declares."""
     return [
         a.strip() for a in (value or "").strip().strip("[]").split(",") if a.strip()
     ]
@@ -557,7 +557,7 @@ def read_config(path: Path) -> dict | None:
 def config_for(app: Path, model: str | None) -> Path | None:
     """The run config a profile's `model` prepared, if it is there.
 
-    maya.py names a config after the family and the quant (`maya-hy4-flash-maya-s.json`), so
+    maya.py names a config after the family and the quant (`maya-hy4.1-flash-maya-s.json`), so
     the file name is the profile's `model` id.
     """
     if not model:
@@ -592,14 +592,14 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 def quants(app: Path) -> ModuleType:
     """Maya's quant tables: `full_name(family, key)` and `setup_id(family, key)` turn a
-    profile's `--model hy4-flash-maya-s` into the manifest's `Hy4-Flash-Maya-S`."""
+    profile's `--model hy4.1-flash-maya-s` into the manifest's `Hy4.1-Flash-Maya-S`."""
     return load_module("_maya_quants", app / "tools" / "maya_quants.py")
 
 
 def split_model(app: Path, model: str | None) -> tuple[str, str | None] | None:
     """A profile's `--model` as `(family, quant key)`, through Maya's own tables.
 
-    `hy4-flash-maya-s` -> `("hy4", "maya-s")`; a GLM download keeps its own name
+    `hy4.1-flash-maya-s` -> `("hy4", "41-maya-s")`; a GLM download keeps its own name
     (`Maya-S24` -> `("glm", "Maya-S24")`).  A model the tables do not know (an EXL3 folder,
     another GGUF) is None, and the wrapper leaves its files to Maya.
     """

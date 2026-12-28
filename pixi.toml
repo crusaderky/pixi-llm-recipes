@@ -224,7 +224,7 @@ strata-help = "python scripts/strata/help.py"
 strata-check = "python scripts/strata/check.py"
 
 # One C++/CUDA or C++/HIP engine per model family; the recipe compiles the ones
-# this project deploys (Hy4-Flash's `maya-hy4` and Qwen4's `maya-qwen4moe`), so
+# this project deploys (Hy4.1-Flash's `maya-hy4` and Qwen4's `maya-qwen4moe`), so
 # the environment carries no compiler.
 [feature.maya]
 platforms = ["linux-64-glibc234"]
@@ -296,7 +296,7 @@ llamacpp-changelog = "python scripts/llamacpp-changelog.py"
 gguf-meta-extract = "python scripts/gguf-meta-extract.py"
 [feature.pytools.tasks.openrouter-models]
 args = [
-  { arg = "models", default = "deepseek/deepseek-v4.1-flash-1017 tencent/hy4-flash tencent/hy4 moonshotai/kimi-k3.1-pro" },
+  { arg = "models", default = "deepseek/deepseek-v4.1-flash-1017 tencent/hy4.1-flash tencent/hy4 moonshotai/kimi-k3.1-pro" },
 ]
 cmd = "python scripts/openrouter_model_report.py {{ models }}"
 
