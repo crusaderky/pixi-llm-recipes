@@ -187,10 +187,13 @@ class ModelKV(NamedTuple):
     single fused entry per token per layer, width in ``key_dim``, stored at the
     K cache type.
 
-    The two layer counts are **physical blocks** (``{arch}.block_count``). A
-    looped / recursive transformer gives every pass its own KV-cache layer, so
-    the cache spans ``block_count * num_loops`` layers; set ``n_loops`` and never
-    pre-multiply the layer counts by hand.
+    The two layer counts are **cache layers**. For an ordinary transformer they
+    are the physical blocks (``{arch}.block_count``). A looped / recursive
+    transformer gives every pass its own KV-cache layer, so the cache spans
+    ``block_count * num_loops`` layers: set ``n_loops`` and never pre-multiply
+    the layer counts by hand. When a loop adds a different cache group per pass
+    (``GLM-5.4``, ``sensenova_loop``) the counts are already the final cache
+    layers and ``n_loops`` stays 1.
 
     ``compressed`` groups are additive to the two token groups: a DeepSeek-V4
     layer holds a raw sliding-window row *and* a compressed row.
@@ -926,6 +929,50 @@ MODEL_KV: dict[str, ModelKV] = {
             CompressedKV("comp kv r2", 3, 1, 640, 0, ratio=2, pad=256),
             CompressedKV("comp state r1", 1, 1, 512, 512, fixed_rows=1, elem_bpw=32.0),
             CompressedKV("comp state r2", 3, 1, 512, 512, fixed_rows=2, elem_bpw=32.0),
+        ),
+    ),
+    # GLM-5.4 (`glm-loop`): GLM-5.2's `glm-dsa` trunk with a repeated core.
+    # `block_count` 78 (no MTP block), `loop.start` 26, `loop.end` 54,
+    # `loop.count` 2. `glm-dsa.cpp` appends `loop_end - loop_start` = 28 extra
+    # cache slots (`n_layer_all` 106) that alias the core's weights (26..53) and
+    # are the only layers with `is_swa_impl` set. The physical blocks stay
+    # full-attention, so `llama_kv_cache_dsa_iswa` splits into:
+    #
+    # * DSA MLA cache (`llama_kv_cache_dsa`): the 78 physical layers, K-only at
+    #   the 576-dim latent (`kv_lora_rank` 512 + `rope.dimension_count` 64;
+    #   `key_length_mla`/`value_length_mla` 256/256 make `is_mla()` true and
+    #   `attention.value_length` 512 is never cached). `head_count_kv` is 1.
+    #   The second pass attends the first pass's MLA rows
+    #   (`get_mla()->get_k(visit - width)`) and allocates no full cache rows of
+    #   its own.
+    # * SWA cache (plain `llama_kv_cache`): the 28 appended slots, K-only at the
+    #   same 576-dim width (`attention.key_length_swa` falls back to
+    #   `key_length`), window `attention.sliding_window` 128. The second pass
+    #   stores its own K here and appends the window to the DSA-selected rows in
+    #   one softmax. `llama_kv_cache_dsa_iswa` sizes this cache
+    #   `GGML_PAD(min(ctx, n_swa + n_ubatch), 256)` cells (768 at the default
+    #   `-ub 512`), which ModelKV's SWA group models as the 128-token window
+    #   like every other SWA model -- the ubatch/padding is deployment-dependent.
+    # * LID indexer cache (`llama_kv_cache_dsa`'s `kv_lid`): one head of
+    #   `attention.indexer.key_length` 128, K-only, ratio 1, on the 21 layers
+    #   whose `attention.indexer.types` flag is true (0, 1, 2 and every fourth
+    #   through 74); appended slots are flagged false.
+    #
+    # `n_loops` stays 1: ModelKV multiplies both token-rate groups by it, while
+    # the repeated core's second pass adds the 28 SWA-only slots above, not a
+    # second copy of every full-attention layer (nor 2x the LID cache).
+    # KVarN never reaches `llama_kv_cache_dsa_iswa` (it takes no KVarN params)
+    # and the 576-dim latent is outside `KVARN_HEAD_DIMS` anyway.
+    "GLM-5.4": ModelKV(
+        full_attn_layers=78,
+        full_attn_kv_heads=1,
+        sliding_window_layers=28,
+        sliding_window_kv_heads=1,
+        sliding_window_size=128,
+        key_dim=576,  # kvarn not supported
+        value_dim=0,
+        compressed=(
+            CompressedKV("lid (indexer)", 21, 1, 128, 0, ratio=1, per_seq=False),
         ),
     ),
     # Hy4-preview (`AngelSlim/Hy4-preview-GGUF`). Note the spelling: these GGUFs

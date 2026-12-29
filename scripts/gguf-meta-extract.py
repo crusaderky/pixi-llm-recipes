@@ -550,7 +550,9 @@ def _n_loops(md):
     The expansion itself is ModelKV's `n_loops` field, so it applies to the
     hand-curated `MODEL_KV` table too. Not every looped architecture expands
     here: `sensenova_loop` counts one block per *visit* in `block_count` already,
-    so its cache is right with `n_loops == 1` (`_loop_schedule` knows that one).
+    and `glm-loop` (GLM-5.4) adds SWA-only slots for its repeated core rather
+    than a second copy of every layer, so both have `n_loops == 1`
+    (`_loop_schedule` and `_glm_loop_layout` know those two).
     """
     arch = md.get("general.architecture")
     if arch == "inkling2_loop":
@@ -588,6 +590,11 @@ def _loop_schedule(md):
       its own KV / recurrent state, so the cache is sized on `block_count`.
     * **Repeated passes** (`nanbeige`): `num_loops` runs every physical block
       again (`_n_loops`); nothing to alias, so both counts coincide.
+    * **Partial repeated pass** (`glm-loop`): `block_count` is the physical
+      block count and the loader runs the core `[loop.start, loop.end)` a second
+      time using appended cache slots (`n_layer_all = n_layer + loop_end -
+      loop_start`). The extra slots own only an SWA cache, not a second
+      full-attention cache; `_glm_loop_layout` sizes that group.
 
     The counts exist for the *weight* summary: a looped layer is traversed more
     than once per token, while the resident set stays one copy of each block.
@@ -613,6 +620,13 @@ def _loop_schedule(md):
             # need no room of their own in the file, so the aliased-visit bound
             # below does not apply (src/models/inkling2-loop.cpp).
             return start, end, count, n_layer
+        if arch == "glm-loop":
+            # glm-dsa.cpp requires count == 2 and loop_end < n_phys; the file
+            # stores all n_layer physical blocks and the loader appends one
+            # SWA-only cache slot per core layer for the second pass.
+            if count != 2 or end >= n_layer:
+                return None
+            return start, end, count, n_layer
         # `llama_model_sensenova_loop::load_arch_hparams` refuses all of these; no
         # plan is better than a wrong one, and `block_count` still sizes the cache.
         extra = (count - 1) * (end - start)
@@ -624,6 +638,53 @@ def _loop_schedule(md):
     if n_loops > 1:
         return 0, n_layer, n_loops, n_layer
     return None
+
+
+class _GlmLoop(NamedTuple):
+    """Extra cache slots a `glm-loop` second pass adds beyond its physical blocks.
+
+    `glm-dsa.cpp` appends one slot per core layer (`loop_end - loop_start`) and
+    marks every appended slot SWA (`is_swa_impl = true`), leaving all physical
+    blocks full-attention. Those slots are what the second pass caches: its own
+    `attention.sliding_window` (128 tokens) beside the first pass's DSA-selected
+    MLA rows.
+    """
+
+    extra_swa_layers: int
+    swa_window: int
+    core_layers: tuple[int, ...]
+
+
+def _glm_loop_layout(md, arch, n_layer, n_main):
+    """`_GlmLoop` for a valid GLM-5.4 GGUF, else None (after a warning)."""
+    if arch != "glm-loop":
+        return None
+
+    def g(key):
+        return md.get(f"{arch}.{key}")
+
+    start, end, count = g("loop.start"), g("loop.end"), g("loop.count")
+    swa = g("attention.sliding_window")
+    valid = (
+        all(isinstance(v, (int, float)) for v in (start, end, count, swa))
+        and int(count) == 2
+        and 0 <= int(start) < int(end) < n_layer
+        and n_main == n_layer
+        and int(swa) > 0
+    )
+    if not valid:
+        sys.stderr.write(
+            f"WARNING: '{arch}' carries an invalid loop configuration "
+            f"(start={start}, end={end}, count={count}, "
+            f"sliding_window={swa}, block_count={n_layer}); sizing the physical "
+            "layers as full-attention and ignoring the second pass.\n"
+        )
+        return None
+    return _GlmLoop(
+        extra_swa_layers=int(end) - int(start),
+        swa_window=int(swa),
+        core_layers=tuple(range(int(start), int(end))),
+    )
 
 
 def _swa_flags(pattern, n_layer, dense_first=False):
@@ -934,9 +995,9 @@ _ARCH_INDEXER_KV = {"minimax-m3"}
 # one row per token, built by fooling a plain `llama_kv_cache` with a doctored
 # copy of the hparams: `n_head_kv_arr` filled with 1 and `n_embd_head_k_full`
 # replaced by `attention.indexer.key_length` (`llama_kv_cache_dsa`'s `hparams_lid`
-# for deepseek32 / glm-dsa, `llama_memory_hybrid_idx`'s `hparams_idx` for
-# qwen4exp). It takes the run's K/V quant and, being a separate cache, is passed
-# no `--kv-tail-tokens` at all.
+# for deepseek32 / glm-dsa / glm-loop, `llama_memory_hybrid_idx`'s `hparams_idx`
+# for qwen4exp). It takes the run's K/V quant and, being a separate cache, is
+# passed no `--kv-tail-tokens` at all.
 #
 # Only the *K* width is doctored, so the V side follows `has_v = !is_mla()` on
 # that same copy: deepseek32 and glm-dsa are MLA and get no V cache, while
@@ -948,6 +1009,9 @@ _ARCH_INDEXER_KV = {"minimax-m3"}
 _ARCH_INDEXER_SIDE_CACHE = {
     "deepseek32",
     "glm-dsa",
+    # GLM-5.4's `glm-loop` shares `llama_model_glm_dsa`'s `create_memory` and
+    # `kv_lid` cache; only the SWA second-pass slots are new.
+    "glm-loop",
     "qwen4exp",
     # Mistral 5 NemoChonk (Nano, and Flash's `mistral5` GGUF): the eight /
     # twelve GDP-hybrid attention layers carry a lightning indexer whose keys
@@ -1000,7 +1064,7 @@ _ARCH_INDEXER_TOP_K_GATED = {"hy_v4", "hy_v4_flash"}
 # `attention.indexer.is_full` ones are ever written or read. Hy4.1-Flash filters on
 # `!is_swa(il) && is_indexer_full(il)` (a layer cannot be both), so only its
 # sparse layers get a row.
-_ARCH_INDEXER_FULL_ONLY = {"glm-dsa", "hy_v4", "hy_v4_flash"}
+_ARCH_INDEXER_FULL_ONLY = {"glm-dsa", "glm-loop", "hy_v4", "hy_v4_flash"}
 
 # The GGUF key carrying that per-layer flag. Upstream reads
 # `%s.attention.indexer.types`; the Hy4-preview converter writes
@@ -1014,7 +1078,8 @@ _INDEXER_FULL_TRUE = {"full", "1", "true", "yes"}
 # (`kv_cache_common.KVARN_FALLBACK`). llama-model.cpp branches to these caches
 # before the `params.kvarn.type != DISABLED` test everything else goes through:
 # `llama_kv_cache_dsa` (deepseek32 / glm-dsa / hyv4 / hy_v4) has no KVarN
-# parameter at all, `llama_kv_cache_dsv4` passes `llama_kvarn_default_params()`
+# parameter at all, as does `glm-loop`'s `llama_kv_cache_dsa_iswa`,
+# `llama_kv_cache_dsv4` passes `llama_kvarn_default_params()`
 # (DISABLED) to its raw cache and nothing to its compressed ones, and
 # `llama_memory_idx_iswa` takes only `type_k` / `type_v`. `deepseek41` shares the
 # `LLM_ARCH_DEEPSEEK4` case in `create_memory`, and unlike dsa its 512/128 head
@@ -1027,6 +1092,7 @@ _ARCH_NO_KVARN = {
     "deepseek41",
     "ernie5_5",
     "glm-dsa",
+    "glm-loop",
     "hyv4",
     "hy_v4",
     "hy_v4_flash",
@@ -1207,7 +1273,7 @@ def _indexer_full_flags(md, arch, n_layer):
             return [
                 v in _INDEXER_FULL_TRUE if isinstance(v, str) else bool(v) for v in vals
             ]
-    if arch != "glm-dsa":
+    if arch not in ("glm-dsa", "glm-loop"):
         return None
     if (md.get(f"{arch}.context_length") or 0) < _GLM_FULL_INDEXER_CTX:
         return [True] * n_layer
@@ -1660,9 +1726,12 @@ def _model_kv_from_metadata(md, tensors=None):
     (`head_count_kv` as an array), distinct key/value head dims, sliding-window
     attention and MLA. Layers whose `head_count_kv` is 0 -- the conv / recurrent
     blocks of a hybrid -- hold no KV cache and are counted in neither group.
-    Layer counts stay *physical*: a looped architecture is expanded by ModelKV
-    via `n_loops` (`_n_loops`), never here. `tensors` feeds the source-layer
-    detection of `_dsv41_compressed_groups`.
+    Layer counts stay physical except `glm-loop`, whose loader appends SWA-only
+    cache slots for the repeated core: a uniform loop is expanded by ModelKV via
+    `n_loops` (`_n_loops`), while GLM-5.4's different second-pass cache is not
+    expressible as `n_loops` and its final slots are passed explicitly with
+    `n_loops=1`. `tensors` feeds the source-layer detection of
+    `_dsv41_compressed_groups`.
 
     Returns (spec, info) or None if the metadata is insufficient.
     """
@@ -1735,6 +1804,11 @@ def _model_kv_from_metadata(md, tensors=None):
     if head_kv is None:
         return None
 
+    # GLM-5.4 (`glm-loop`): the second pass over the loop core gets its own SWA
+    # cache slots appended past the physical blocks; the rest of the model's
+    # cache (full MLA + LID) is not duplicated.
+    glm_loop = _glm_loop_layout(md, arch, n_layer, n_main)
+
     # A hybrid's recurrent blocks cache nothing. Most GGUFs say so by zeroing
     # `head_count_kv`; the Qwen3.5/3.6 family ships a scalar `head_count_kv` plus
     # a stride, so fold that into the same per-layer form and let one rule ("kv
@@ -1752,7 +1826,12 @@ def _model_kv_from_metadata(md, tensors=None):
 
     swa = g("attention.sliding_window")
     swa_flags = None
-    if hybrid is not None:
+    if glm_loop is not None:
+        # `glm-dsa.cpp` never calls `set_swa_pattern` for `glm-loop`: the
+        # physical blocks stay full-attention and only the appended slots are
+        # marked SWA.
+        swa_flags = [False] * n_layer
+    elif hybrid is not None:
         # The ratio says which layers are the sliding-window half of the raw
         # cache, and those get no token-rate group at all
         # (`_dsv4_hybrid_groups`), so neither the pattern table nor the head-dim
@@ -1803,6 +1882,17 @@ def _model_kv_from_metadata(md, tensors=None):
         # The hybrid's window half is one of its compressed groups; leaving it
         # here would charge it the full-context row width a second time.
         swa_layers = []
+    # GLM-5.4's extra SWA cache layers are not physical blocks, but ModelKV's
+    # sliding-window group is where they belong. Keep `n_loops` 1: the second
+    # pass does not duplicate this model's full-attention or LID caches.
+    if glm_loop is not None:
+        n_swa_geo = glm_loop.extra_swa_layers
+        swa_heads_geo = _group_kv_heads(head_kv, list(glm_loop.core_layers))
+        swa_size_geo = glm_loop.swa_window
+    else:
+        n_swa_geo = len(swa_layers)
+        swa_heads_geo = _group_kv_heads(head_kv, swa_layers)
+        swa_size_geo = swa if swa_layers else 0
 
     # Side caches allocated *in addition* to the token cache above; `tensors` is
     # the fallback source locator for a deepseek41 whose GGUF omits
@@ -1844,9 +1934,9 @@ def _model_kv_from_metadata(md, tensors=None):
     spec = ModelKV(
         full_attn_layers=len(full_layers),
         full_attn_kv_heads=_group_kv_heads(head_kv, full_layers),
-        sliding_window_layers=len(swa_layers),
-        sliding_window_kv_heads=_group_kv_heads(head_kv, swa_layers),
-        sliding_window_size=swa if swa_layers else 0,
+        sliding_window_layers=n_swa_geo,
+        sliding_window_kv_heads=swa_heads_geo,
+        sliding_window_size=swa_size_geo,
         key_dim=key_length,
         value_dim=value_length,
         n_loops=n_loops,
@@ -1855,7 +1945,7 @@ def _model_kv_from_metadata(md, tensors=None):
 
     gqa = isinstance(n_head, int) and any(head_kv[il] < n_head for il in cached)
     attn_kind = "MLA" if is_mla else ("GQA" if gqa else "MHA")
-    if swa_layers:
+    if n_swa_geo:
         attn_kind += "+SWA"
     if k_only and not is_mla:
         attn_kind += " (K-only)"
@@ -1879,17 +1969,21 @@ def _model_kv_from_metadata(md, tensors=None):
         )
     # Layer counts for display come back out of the spec, so they carry the loop
     # expansion without this script ever multiplying anything.
+    n_visits = n_blocks * n_loops - n_nextn
+    if glm_loop is not None:
+        n_visits += glm_loop.extra_swa_layers
     info = {
         "attn_kind": attn_kind,
         "loop": _loop_schedule(md),
         # `block_count` is already expanded for an aliased plan (`sensenova_loop`)
         # and has to be multiplied for a repeated-pass one (`nanbeige`); the MTP
-        # head is never part of the trunk's pass.
-        "n_visits": n_blocks * n_loops - n_nextn,
+        # head is never part of the trunk's pass. GLM-5.4's second pass adds the
+        # extra SWA slots too.
+        "n_visits": n_visits,
         "n_attn_layers": spec.full_attn_layers_all + spec.sliding_window_layers_all,
         "n_full_layers": spec.full_attn_layers_all,
         "n_swa_layers": spec.sliding_window_layers_all,
-        "swa_window": swa if swa_layers else None,
+        "swa_window": swa_size_geo if n_swa_geo else None,
         "layout_extra": layout_extra,
         "n_blocks": n_blocks,
         "n_recr_layers": n_recr,
