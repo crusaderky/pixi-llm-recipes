@@ -185,7 +185,7 @@ done < <(env | grep -oE '^(OD_|OPEN_DESIGN)[^=]+')
 # scripts/strata/inject-model.sh is not run: it needs Python, and the normal Pi
 # launcher already keeps the Strata provider entry in models.json.
 mkdir -p "$HOME/.pi/agent/sessions"
-for f in auth trust settings; do
+for f in auth trust settings mcp mcp-auth; do
   if [ ! -f "$HOME/.pi/agent/$f.json" ]; then
     echo "{}" >"$HOME/.pi/agent/$f.json"
   fi
@@ -296,8 +296,8 @@ echo "  state      $OD_STATE (shared by every workspace)"
 # before $WK_ARGS so the workspace wins inside itself; the guards and the design
 # prefix are re-bound read-only after it; the packaged Pi tree is bound over the
 # prefix read-write because Pi writes ~/.pi/agent/npm and models-store.json on
-# every `pi --list-models`, with auth, trust, settings, models, caveman and
-# sessions bound from the host on top of it. ~/.pi/agent/intercom is a fresh
+# every `pi --list-models`, with auth, trust, settings, models, caveman, mcp,
+# mcp-auth and sessions bound from the host on top of it. ~/.pi/agent/intercom is a fresh
 # tmpfs, keeping the pi-intercom broker private to this namespace. ~/.od is
 # mounted after --tmpfs /home so it survives the tmpfs hiding the host's home.
 exec bwrap \
@@ -324,6 +324,8 @@ exec bwrap \
   --bind "$HOME/.pi/agent/settings.json" "$HOME/.pi/agent/settings.json" \
   --bind "$HOME/.pi/agent/models.json" "$HOME/.pi/agent/models.json" \
   --bind "$HOME/.pi/agent/caveman.json" "$HOME/.pi/agent/caveman.json" \
+  --bind "$HOME/.pi/agent/mcp.json" "$HOME/.pi/agent/mcp.json" \
+  --bind "$HOME/.pi/agent/mcp-auth.json" "$HOME/.pi/agent/mcp-auth.json" \
   --bind "$HOME/.pi/agent/sessions" "$HOME/.pi/agent/sessions" \
   --tmpfs "$HOME/.pi/agent/intercom" \
   --bind "$OD_STATE" "$OD_STATE" \

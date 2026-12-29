@@ -230,7 +230,7 @@ mkdir -p ~/.cache/uv
 mkdir -p ~/.pi/agent/sessions
 mkdir -p ~/.config/rtk
 
-for f in auth trust settings; do
+for f in auth trust settings mcp mcp-auth; do
   if [ ! -f ~/.pi/agent/$f.json ]; then
     echo "{}" > ~/.pi/agent/$f.json
   fi
@@ -306,6 +306,8 @@ bwrap \
   --bind "$HOME/.pi/agent/settings.json"  "$HOME/.pi/agent/settings.json" \
   --bind "$HOME/.pi/agent/models.json"    "$HOME/.pi/agent/models.json" \
   --bind "$HOME/.pi/agent/caveman.json"   "$HOME/.pi/agent/caveman.json" \
+  --bind "$HOME/.pi/agent/mcp.json"       "$HOME/.pi/agent/mcp.json" \
+  --bind "$HOME/.pi/agent/mcp-auth.json"  "$HOME/.pi/agent/mcp-auth.json" \
   --bind "$HOME/.pi/agent/sessions"       "$HOME/.pi/agent/sessions" \
   --tmpfs "$HOME/.pi/agent/intercom" \
   --ro-bind "$_PIXI_ROOT"                 "$_PIXI_ROOT" \

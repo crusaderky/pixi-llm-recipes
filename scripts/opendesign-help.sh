@@ -47,7 +47,7 @@ What the sandbox gives you
                whichever directory you launched from
   read-write   the packaged Pi tree (~/.pi), which Pi writes npm/ and
                models-store.json through, plus the host's
-               ~/.pi/agent/{auth,trust,settings,models,caveman}.json and
+               ~/.pi/agent/{auth,trust,settings,models,caveman,mcp,mcp-auth}.json and
                sessions/ (login, providers, preferences, resumable sessions)
   read-only    everything else in the design prefix, scripts/git-guards,
                ~/.gitconfig, ~/.config/git, ~/.config/gh
