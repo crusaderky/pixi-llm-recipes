@@ -1271,6 +1271,73 @@ MODEL_KV: dict[str, ModelKV] = {
         key_dim=128,
         value_dim=128,
     ),
+    # Xing4.1-Preview (`zephel01/Xing4.1-Preview-32G96G-GGUF`, `general.name`
+    # Xing4.1-Preview, `general.architecture = deepseek32`,
+    # `general.base_model.0.repo_url` XingChen-AGI/Xing4.1-Preview): 45-layer
+    # wide-and-shallow MLA + DSA MoE, 285B total / 17B active, native 1M context.
+    #
+    # * `block_count` 46 with `nextn_predict_layers` 1. `deepseek32` is in
+    #   `_ARCH_MTP_NO_CACHE` in gguf-meta-extract.py (`filter_attn` requires
+    #   `il < n_layer()`), so the MTP block is cached only in a separate
+    #   speculative-decoding context: 45 full-attention cache layers, 1 KV head.
+    #   No SWA, no loop, no recurrent state.
+    # * MLA: `attention.key_length` 576 (`kv_lora_rank` 512 + rope 64) is the
+    #   cached latent; `key_length_mla`/`value_length_mla` 192/128 make
+    #   `is_mla()` true, so `attention.value_length` 512 is not cached.
+    #   `head_count_kv` is 1 for every cached layer.
+    # * DSA: `llama_kv_cache_dsa`'s `kv_lid` side cache holds one head of
+    #   `attention.indexer.key_length` 128, K-only, ratio 1, on all 45 cached
+    #   layers (`deepseek32` is not in `_ARCH_INDEXER_FULL_ONLY`), at the run's
+    #   K quant and `kv_unified` (`per_seq=False`), with no exact tail.
+    #
+    # KVarN is out: `llama_kv_cache_dsa` takes no KVarN params and 576 is not a
+    # `KVARN_HEAD_DIMS` width. Curated to match gguf-meta-extract's header
+    # derivation: 45 x (576 + 128) = 31680 elems/token, 15.47 GiB f16 at 256k.
+    #
+    "Xing4.1-Preview": ModelKV(
+        full_attn_layers=45,
+        full_attn_kv_heads=1,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=576,  # kvarn not supported
+        value_dim=0,
+        compressed=(
+            CompressedKV("lid (indexer)", 45, 1, 128, 0, ratio=1, per_seq=False),
+        ),
+    ),
+    # Xing4.1-Flash (`XingChen-AGI/Xing4.1-Flash`) is NOT an alias of Preview:
+    # different weights (none of the 46 safetensors LFS OIDs match), different
+    # custom code (`Xing4_1FlashForCausalLM` vs `DeepseekV32ForCausalLM`), and
+    # IndexShare on top of Preview's MLA + DSA. Derived here from the HF
+    # `config.json` and `modeling_xing4_1_flash.py`, NOT from a GGUF header or a
+    # llama.cpp loader -- no Flash GGUF is published yet, so treat the side-cache
+    # layer count as provisional until one is.
+    #
+    # * Same 45 trunk layers (`num_hidden_layers` 45, `num_nextn_predict_layers`
+    #   1, `kv_lora_rank` 512 + `qk_rope_head_dim` 64 = 576 MLA latent, 1 KV
+    #   head, `value_dim` 0, no SWA, no KVarN) as Preview.
+    # * `indexer_types` marks 12 of the 45 layers "full" (0, 1, then every
+    #   fourth: 5, 9, ... 41); the 33 "shared" layers carry no indexer weights
+    #   and reuse the top-k indices of the preceding full layer
+    #   (`modeling_xing4_1_flash.py`: `skip_topk`, `self.indexer = None`). So
+    #   only those 12 layers have a DSA `kv_lid` side cache: 1 head of
+    #   `index_head_dim` 128, K-only, ratio 1, tail-less, `kv_unified`.
+    #
+    # 45 x 576 + 12 x 128 = 27456 elems/token, 13.41 GiB f16 at 256k
+    # (Preview is 31680 elems/token / 15.47 GiB).
+    "Xing4.1-Flash": ModelKV(
+        full_attn_layers=45,
+        full_attn_kv_heads=1,
+        sliding_window_layers=0,
+        sliding_window_kv_heads=0,
+        sliding_window_size=0,
+        key_dim=576,  # kvarn not supported
+        value_dim=0,
+        compressed=(
+            CompressedKV("lid (indexer)", 12, 1, 128, 0, ratio=1, per_seq=False),
+        ),
+    ),
 }
 MODEL_KV["Majorana-1"] = MODEL_KV["Inkling-2-Mini"]
 MODEL_KV["Ornith-1.5-35B"] = MODEL_KV["Qwen3.6-35B-A3B"]
