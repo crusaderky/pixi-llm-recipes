@@ -301,6 +301,7 @@ setup is versioned and reproducible:
 | [pi-token-speed](https://pi.dev/packages/pi-token-speed)                             | token throughput monitoring                          |
 | [pi-usage-extension](https://pi.dev/packages/@tmustier/pi-usage-extension)           | tokens usage tracking                                |
 | [rpiv-ask-user-question](https://pi.dev/packages/@juicesharp/rpiv-ask-user-question) | stop and ask the user when in doubt                  |
+| [rpiv-todo](https://pi.dev/packages/@juicesharp/rpiv-todo)                           | persistent todo list with a live overlay             |
 | [caveman](https://github.com/JuliusBrussee/caveman)                                  | drastically reduce output tokens consumed            |
 | [rtk](https://github.com/rtk-ai/rtk)                                                 | drastically reduce input tokens consumed             |
 

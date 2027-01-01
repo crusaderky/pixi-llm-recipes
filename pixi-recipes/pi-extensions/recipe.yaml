@@ -20,6 +20,7 @@ build:
         npm:pi-subagents@0.91.0
         npm:pi-token-speed@0.14.0
         npm:@juicesharp/rpiv-ask-user-question@2.16.0
+        npm:@juicesharp/rpiv-todo@2.16.0
         npm:@tmustier/pi-usage-extension@0.11.0
 
 requirements:
