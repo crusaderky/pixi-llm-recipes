@@ -176,7 +176,6 @@ the router started with `pixi r llamacpp-start`.
 | Maya                  | Qwen4-35B-A3B      | 4.57 | 31 GiB    | 128k q8        | 18.8 GiB<sup>3</sup> | 191 tok/s           | 84 tok/s           | 🔴     |
 | Strata                | Inkling-2-Mini     | 3.50 | 12 GiB    | 256k int8/int4 | 13.5 GiB             | 2,027 tok/s         | 92 tok/s           | ✅     |
 | llama.cpp             | Inkling-2-Mini     | 3.58 | 12 GiB    | 256k q4        | 18.6 GiB             | 1,633 tok/s         | 77 tok/s           | ✅     |
-| llama.cpp             | Majorana-1         | 1.72 | 5.4 GiB   | 256k q4        | 10.9 GiB             | 1,319 tok/s         | 77 tok/s           | ✅     |
 | Strata                | Muse-Glimmer-1.5   | 4.50 | 19 GiB    | 256k q8        | 19.3 GiB             | 1,588 tok/s         | 101 tok/s          | ✅     |
 | llama.cpp             | Muse-Glimmer-1.5   | 4.50 | 18 GiB    | 256k q5/q4     | 20.2 GiB             | 1,478 tok/s         | 87 tok/s           | ✅     |
 | llama.cpp             | Qwen3.8-27B        | 3.84 | 14 GiB    | 256k q5        | 21.8 GiB             | 1,300 tok/s         | 66 tok/s           | ✅     |
