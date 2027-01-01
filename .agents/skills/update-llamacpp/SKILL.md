@@ -39,8 +39,10 @@ and do not infer or describe the fork's patch contents as part of an update.
 
 > ⚠ **Binary pins need release assets, not just a tag.** `pixi-recipes/llamacpp-binary`
 > downloads `ASSET_PREFIX-<version>-bin-*` archives from the tag's GitHub release; a tag
-> with no release is unusable there even though `git ls-remote` lists it. Keep the binary
-> pin at the newest tag that has those assets; the source recipe is not subject to this check.
+> with no release is unusable there even though `git ls-remote` lists it. Compare the
+> project-relevant asset sets and apply the decision rules below; ignore assets the project
+> does not use and never select a tag using only one expected archive. The source recipe is
+> not subject to this check.
 
 > ⚠ **Never change the tag family/series.** Keep the current family when selecting a
 > replacement: `beellama-staging-v0.5.0-r3` advances only to another `-rN` of the same
@@ -71,32 +73,44 @@ git ls-remote --tags --refs https://github.com/ggml-org/llama.cpp.git \
   | awk '$2 ~ /^refs\/tags\/b[0-9]+$/ { sub("^refs/tags/", "", $2); print $2 }'
 ```
 
-The tag list is only the candidate pool. For the **binary** recipe, walk it newest-first and
-stop at the first tag whose GitHub release actually carries the archives `build.sh` /
-`build.bat` download. `ASSET_PREFIX` comes from that recipe's active context block (`llama`
-for mainline, `beellama` for beellama):
+The tag list is only the candidate pool. For the **binary** recipe, fetch the release
+asset-name sets for the current pin and each newer candidate, newest first, then filter
+them to the project-relevant CPU, Vulkan, CUDA and ROCm assets described below. Ignore
+all other assets when making the selection. `ASSET_PREFIX` comes from that recipe's
+active context block (`llama` for mainline, `beellama` for beellama). List the names with,
+for example:
 
 ```bash
-# Example: FORK=ggml-org/llama.cpp, ASSET_PREFIX=llama.
-git ls-remote --tags --refs "https://github.com/${FORK}.git" \
-  | awk '$2 ~ /^refs\/tags\/b[0-9]+$/ { sub("^refs/tags/", "", $2); print $2 }' \
-  | sort -Vr | while read -r tag; do
-      if curl -fsSL "https://api.github.com/repos/${FORK}/releases/tags/${tag}" \
-          | grep -q "\"name\": \"${ASSET_PREFIX}-${tag}-bin-ubuntu-x64.tar.gz\""; then
-          echo "$tag"; break
-      fi
-    done
+gh api "repos/${FORK}/releases/tags/${tag}" --jq '.assets[].name'
 ```
 
-A 404 from `/releases/tags/<tag>` means that tag has no release at all; skip it. If the API
-is rate-limited, use `gh api "repos/${FORK}/releases/tags/${tag}"` when authenticated, or
-check a few candidates directly with `curl -sIL` on the asset URL. Never fall back to the
-newest tag with no assets.
+Do not select a candidate using only one expected archive. A 404 from
+`/releases/tags/<tag>` means that tag has no release at all; skip it. If the API is
+rate-limited, use `gh api` when authenticated, or check candidates directly with
+`curl -sIL` on the asset URLs. Never fall back to the newest tag with no assets.
 
 Asset postfixes drift between releases (upstream renamed the ROCm archive from
-`ubuntu-rocm-7.2-x64` to `ubuntu-rocm-10.0-x64`). Compare the names in the release with the
-postfixes in `build.sh` / `build.bat`; a renamed or removed archive is an interface break to
-report, not a reason to move the version pin.
+`ubuntu-rocm-7.2-x64` to `ubuntu-rocm-10.0-x64`). Compare only the project-relevant names
+in the releases with the postfixes in `build.sh` / `build.bat`. Derive that set from the
+scripts, `variants.yaml`, and the recipe's platform `skip` rules. Only CPU, Vulkan, CUDA
+and ROCm assets count; ignore every other asset (for example SYCL, Android, macOS,
+OpenVINO and other platform-specific payloads), even when it is present or missing. A
+renamed or removed relevant archive is an interface break to report and apply the
+following decision rules; never silently change the scripts' expectations.
+
+### Binary asset-set decisions
+
+- **Reduced relevant coverage — STOP and ask.** If a newer tag contains most of the current
+  project-relevant assets but fewer relevant assets overall, or otherwise loses a relevant
+  asset from the current set, do not upgrade. Ask the user what to do and explain which
+  current backend/platform archives would disappear and which
+  `pixi install -e llamacpp-binary-<backend>` builds would break.
+- **At least current relevant coverage — UPGRADE and ask.** If a newer tag contains at least
+  every project-relevant asset in the current pin's set, upgrade to the newest such tag even
+  when it lacks other relevant assets expected by `build.sh` / `build.bat`. Ask whether to
+  remove those missing expectations and explain which backend/platform is likely to break
+  because the scripts still request them.
+- Any other ambiguous relevant-asset comparison: stop and ask rather than guessing.
 
 Tag families:
 
@@ -132,11 +146,22 @@ reference pin to bump: say so instead of inventing a duplicate comment.
 
 ## Phase 4 — verify and report
 
+### Retesting
+
+When retesting llama.cpp source or binary packages, test the backend for the available
+hardware, not CPU by default:
+
+- On NVIDIA hardware, retest the CUDA build. On AMD hardware with the required system
+  ROCm installation, retest the ROCm build. A CPU-only source test is not sufficient on a
+  GPU host.
+- For the binary recipe, use the CUDA or ROCm binary environment matching that hardware.
+  If neither CUDA nor ROCm is available, test the CPU binary environment instead.
+
 Checklist before reporting completion:
 
 - [ ] `fork:` and `asset_prefix` unchanged in every context block
 - [ ] current and selected `version:` values came from `refs/tags/`, never `refs/heads/`
-- [ ] binary pin's release actually contains the `ASSET_PREFIX-<version>-bin-*` archives; a later tag with no assets was not used
+- [ ] project-relevant binary asset-set comparison is complete, and any required stop/upgrade question and repo-impact explanation are documented
 - [ ] selected tag is strictly newer for that recipe; no downgrade or family change
 - [ ] every current and candidate tag verified to exist
 - [ ] commented mainline reference updated only when separate from the active pin
